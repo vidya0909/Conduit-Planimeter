@@ -4882,3 +4882,410 @@ function findCapturedBoundaryBridge(fromCell, toCell) {
                 continue;
             }
             const nCell = grid[nr][nc];
+            const isTarget = nr === toCell.row && nc === toCell.col;
+            if (isTarget || nCell.isCaptured) {
+                visited.add(key);
+                parent.set(key, `${curr.row},${curr.col}`);
+                queue.push({ row: nr, col: nc });
+            }
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Ray-casting point-in-polygon check that accurately treats horizontal/vertical
+ * polygon boundary edges as inside the polygon.
+ * @param {number} px - Test X coordinate (screen or polygon coordinate space).
+ * @param {number} py - Test Y coordinate (screen or polygon coordinate space).
+ * @param {Array<object>} polygon - Array of polygon vertices.
+ * @returns {boolean}
+ */
+function isPointInsidePolygon(px, py, polygon) {
+    if (!Array.isArray(polygon) || polygon.length < 3) {
+        return false;
+    }
+
+    const eps = 1e-6;
+    const n = polygon.length;
+    const getXY = (v) => ({
+        x: v.screenX !== undefined ? v.screenX : (v.col !== undefined ? v.col : v.x),
+        y: v.screenY !== undefined ? v.screenY : (v.row !== undefined ? v.row : v.y)
+    });
+
+    // 1. Check if point lies directly on any horizontal, vertical, or angled edge
+    for (let i = 0; i < n; i++) {
+        const a = getXY(polygon[i]);
+        const b = getXY(polygon[(i + 1) % n]);
+        const cross = (b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x);
+        if (Math.abs(cross) <= eps) {
+            const withinX = px >= Math.min(a.x, b.x) - eps && px <= Math.max(a.x, b.x) + eps;
+            const withinY = py >= Math.min(a.y, b.y) - eps && py <= Math.max(a.y, b.y) + eps;
+            if (withinX && withinY) {
+                return true;
+            }
+        }
+    }
+
+    // 2. Ray-casting for strict interior points
+    let inside = false;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+        const pi = getXY(polygon[i]);
+        const pj = getXY(polygon[j]);
+
+        const intersect =
+            (pi.y > py) !== (pj.y > py) &&
+            px < ((pj.x - pi.x) * (py - pi.y)) / (pj.y - pi.y) + pi.x;
+
+        if (intersect) {
+            inside = !inside;
+        }
+    }
+
+    return inside;
+}
+
+/**
+ * Finds all valid grid cells whose center coordinates lie inside (or on) the polygon,
+ * excluding WALL and HAZARD cells and avoiding duplicate entries.
+ * @param {Array<object>} polygon
+ * @returns {Array<object>}
+ */
+function findEnclosedCells(polygon) {
+    if (!Array.isArray(polygon) || polygon.length < 3) {
+        return [];
+    }
+
+    // Compute bounding box in grid coordinates for efficiency
+    let minRow = GRID_LAYOUT.rows - 1;
+    let maxRow = 0;
+    let minCol = GRID_LAYOUT.cols - 1;
+    let maxCol = 0;
+
+    for (const v of polygon) {
+        const r = v.row !== undefined ? v.row : v.y;
+        const c = v.col !== undefined ? v.col : v.x;
+        if (r < minRow) minRow = r;
+        if (r > maxRow) maxRow = r;
+        if (c < minCol) minCol = c;
+        if (c > maxCol) maxCol = c;
+    }
+
+    minRow = Math.max(0, Math.floor(minRow));
+    maxRow = Math.min(GRID_LAYOUT.rows - 1, Math.ceil(maxRow));
+    minCol = Math.max(0, Math.floor(minCol));
+    maxCol = Math.min(GRID_LAYOUT.cols - 1, Math.ceil(maxCol));
+
+    const enclosed = [];
+    for (let row = minRow; row <= maxRow; row++) {
+        for (let col = minCol; col <= maxCol; col++) {
+            const cell = grid[row][col];
+            if (!cell || cell.type === CELL_TYPES.WALL || cell.type === CELL_TYPES.HAZARD) {
+                continue;
+            }
+            const cx = cell.x + cell.width / 2;
+            const cy = cell.y + cell.height / 2;
+            if (isPointInsidePolygon(cx, cy, polygon)) {
+                enclosed.push(cell);
+            }
+        }
+    }
+
+    return enclosed;
+}
+
+/**
+ * Converts newly enclosed uncaptured cells into CAPTURED cells while preserving
+ * previously captured territory and returning the count of newly captured cells.
+ * @param {Array<object>} enclosedCells
+ * @returns {{ newCount: number, newlyCaptured: Array<object> }}
+ */
+function updateCapturedCells(enclosedCells) {
+    territoryState.previousCapturedCells = territoryState.capturedCells;
+    const newlyCaptured = [];
+
+    for (const cell of enclosedCells) {
+        if (cell.isCaptured || cell.type === CELL_TYPES.WALL || cell.type === CELL_TYPES.HAZARD) {
+            continue;
+        }
+
+        cell.isCaptured = true;
+        if (cell.row !== player.playerRow || cell.col !== player.playerCol) {
+            cell.type = CELL_TYPES.CAPTURED;
+            cell.isOccupied = false;
+        }
+        newlyCaptured.push(cell);
+    }
+
+    // Recompute exact total captured count from grid to prevent any double-counting
+    let totalCaptured = 0;
+    for (let r = 0; r < GRID_LAYOUT.rows; r++) {
+        for (let c = 0; c < GRID_LAYOUT.cols; c++) {
+            if (grid[r][c].isCaptured) {
+                totalCaptured++;
+            }
+        }
+    }
+
+    territoryState.capturedCells = totalCaptured;
+    territoryState.newlyCapturedCells = newlyCaptured.length;
+
+    return {
+        newCount: newlyCaptured.length,
+        newlyCaptured
+    };
+}
+
+/**
+ * Calculates total captured territory percentage (clamped 0..100%).
+ * @returns {number}
+ */
+function calculateCapturedPercentage() {
+    const total = territoryState.totalGridCells || (GRID_LAYOUT.rows * GRID_LAYOUT.cols);
+    const pct = total > 0 ? (territoryState.capturedCells / total) * 100 : 0;
+    const clamped = Math.min(100, Math.round(pct * 100) / 100);
+    territoryState.capturedPercentage = clamped;
+    gameState.territoryPercentage = clamped;
+    return clamped;
+}
+
+/**
+ * Awards 10 points per newly captured cell plus a +50 bonus for >= 25 new cells.
+ * @param {number} newlyCapturedCount
+ * @returns {{ basePoints: number, bonusPoints: number, totalAwarded: number }}
+ */
+function awardCapturePoints(newlyCapturedCount) {
+    if (newlyCapturedCount <= 0) {
+        territoryState.lastCaptureBonus = 0;
+        return { basePoints: 0, bonusPoints: 0, totalAwarded: 0 };
+    }
+
+    const basePoints = newlyCapturedCount * SCORING_CONFIG.pointsPerCell;
+    const bonusPoints = newlyCapturedCount >= SCORING_CONFIG.largeCaptureThreshold
+        ? SCORING_CONFIG.largeCaptureBonus
+        : 0;
+    const totalAwarded = basePoints + bonusPoints;
+
+    territoryState.lastCaptureBonus = bonusPoints;
+    territoryState.currentScore += totalAwarded;
+    gameState.score = territoryState.currentScore;
+
+    return { basePoints, bonusPoints, totalAwarded };
+}
+
+/**
+ * Triggers smooth capture wave, cell highlight fade, and plasma particle burst.
+ * @param {Array<object>} newlyCaptured
+ * @param {Array<object>} polygon
+ */
+function animateTerritoryCapture(newlyCaptured, polygon) {
+    if (newlyCaptured.length === 0) {
+        return;
+    }
+
+    territoryState.recentCells = newlyCaptured;
+    territoryState.captureAnimTimer = territoryState.captureAnimDuration;
+
+    let sumX = 0;
+    let sumY = 0;
+    for (const cell of newlyCaptured) {
+        sumX += cell.x + cell.width / 2;
+        sumY += cell.y + cell.height / 2;
+    }
+    territoryState.waveCenterX = sumX / newlyCaptured.length;
+    territoryState.waveCenterY = sumY / newlyCaptured.length;
+
+    let maxDist = 40;
+    for (const v of polygon) {
+        const vx = v.screenX !== undefined ? v.screenX : areaState.centerX;
+        const vy = v.screenY !== undefined ? v.screenY : areaState.centerY;
+        const d = Math.hypot(vx - territoryState.waveCenterX, vy - territoryState.waveCenterY);
+        if (d > maxDist) maxDist = d;
+    }
+    territoryState.waveMaxRadius = maxDist + 36;
+
+    // Spawn burst plasma particles over newly captured cells
+    const sampleStep = Math.max(1, Math.floor(newlyCaptured.length / 18));
+    for (let i = 0; i < newlyCaptured.length; i += sampleStep) {
+        if (territoryState.captureParticles.length >= 48) {
+            break;
+        }
+        const cell = newlyCaptured[i];
+        territoryState.captureParticles.push({
+            x: cell.x + cell.width / 2,
+            y: cell.y + cell.height / 2,
+            vx: (Math.random() - 0.5) * 32,
+            vy: -(12 + Math.random() * 24),
+            life: 0.75,
+            maxLife: 0.75,
+            size: 1.8 + Math.random() * 1.4
+        });
+    }
+}
+
+/**
+ * Checks whether the current level's target territory percentage has been reached.
+ * @returns {boolean}
+ */
+function checkLevelCompletion() {
+    const target = getLevelTarget(gameState.currentLevel);
+    if (territoryState.capturedPercentage >= target && !territoryState.levelCompleted) {
+        territoryState.levelCompleted = true;
+        territoryState.victoryTimer = 0;
+        territoryState.animatedPercentage = territoryState.capturedPercentage;
+        gameState.isVictory = true;
+        gameState.unlockedLevel = Math.max(gameState.unlockedLevel, Math.min(5, gameState.currentLevel + 1));
+        player.status = "VICTORY";
+        if (gameState.currentLevel === 1) {
+            level1State.showComplete = true;
+            tutorialState.completed = true;
+            tutorialState.active = false;
+        } else if (gameState.currentLevel === 2) {
+            level2State.showComplete = true;
+        } else if (gameState.currentLevel === 3) {
+            level3State.showComplete = true;
+        } else if (gameState.currentLevel === 4) {
+            level4State.showComplete = true;
+        } else if (gameState.currentLevel === 5) {
+            level5State.showIntro = false;
+        }
+        clearInputState();
+        showStatusNotice(`LEVEL ${gameState.currentLevel} COMPLETE!`);
+        playSoundEffect("level");
+        recordLevelCompletion(gameState.currentLevel);
+        if (gameState.currentLevel === 5) {
+            triggerFinalVictory();
+        }
+        return true;
+    }
+    return false;
+}
+
+/**
+ * Full territory capture pipeline triggered after valid polygon closure:
+ * finds enclosed cells, converts EMPTY -> CAPTURED, calculates percentage,
+ * awards points + bonus, triggers visual effects, and checks level target.
+ * @param {Array<object>} polygon
+ * @returns {object} Capture summary.
+ */
+function captureTerritory(polygon) {
+    const enclosed = findEnclosedCells(polygon);
+    const { newCount, newlyCaptured } = updateCapturedCells(enclosed);
+    const percentage = calculateCapturedPercentage();
+    const points = awardCapturePoints(newCount);
+
+    territoryState.lastCapturedArea = newCount;
+    animateTerritoryCapture(newlyCaptured, polygon);
+    if (newCount > 0) {
+        unlockAchievement("firstCapture");
+        playSoundEffect("capture");
+    }
+    if (percentage >= 20) unlockAchievement("gridMaster");
+    if (gameState.currentLevel === 5) {
+        checkLevel5Completion();
+    } else if (gameState.currentLevel === 4) {
+        checkLevel4Completion();
+    } else {
+        checkLevelCompletion();
+    }
+
+    return {
+        enclosedCount: enclosed.length,
+        newlyCapturedCount: newCount,
+        totalCaptured: territoryState.capturedCells,
+        percentage,
+        points
+    };
+}
+
+/**
+ * Completes a valid closed trace loop, computes Shoelace area,
+ * executes territory capture & scoring, and returns player to NORMAL mode.
+ * @param {object} closingCell
+ */
+function completeTracing(closingCell) {
+    if (!traceState.isTracing) {
+        return;
+    }
+
+    let rawPath = traceState.path.map((pt) => ({ row: pt.row, col: pt.col }));
+
+    // If closing onto a different CAPTURED cell, bridge back along existing captured cells
+    if (
+        traceState.startPoint &&
+        (closingCell.row !== traceState.startPoint.row || closingCell.col !== traceState.startPoint.col)
+    ) {
+        rawPath.push({ row: closingCell.row, col: closingCell.col });
+        const bridge = findCapturedBoundaryBridge(closingCell, traceState.startPoint);
+        if (!bridge) {
+            areaState.status = "INVALID";
+            cancelTracing("INVALID BOUNDARY CLOSURE");
+            return;
+        }
+        rawPath = rawPath.concat(bridge);
+    }
+
+    const vertices = getPolygonVertices(rawPath);
+    const validation = validatePolygon(vertices);
+
+    if (!validation.valid) {
+        areaState.status = "INVALID";
+        cancelTracing(validation.reason);
+        return;
+    }
+
+    const area = calculatePolygonArea(vertices);
+    const perimeter = calculatePolygonPerimeter(vertices);
+    const percentage = calculateGridPercentage(area);
+
+    const cx = closingCell.x + closingCell.width / 2;
+    const cy = closingCell.y + closingCell.height / 2;
+
+    traceState.completedPath = traceState.path.map((pt) => ({ ...pt }));
+    traceState.completedPath.push({ row: closingCell.row, col: closingCell.col, x: cx, y: cy });
+    traceState.closingPoint = { row: closingCell.row, col: closingCell.col, x: cx, y: cy };
+    traceState.closingTimer = 0.85;
+
+    displayAreaResult({
+        valid: true,
+        area,
+        perimeter,
+        vertexCount: vertices.length,
+        percentage,
+        vertices
+    });
+
+    resetTracePath();
+    player.mode = "NORMAL";
+
+    const captureSummary = captureTerritory(vertices);
+    const bonusTag = captureSummary.points.bonusPoints > 0
+        ? ` (+${captureSummary.points.bonusPoints} BONUS!)`
+        : "";
+
+    setTraceFeedback(
+        `CAPTURED ${captureSummary.newlyCapturedCount} CELLS (+${captureSummary.points.totalAwarded} PTS)${bonusTag}`,
+        "SUCCESS",
+        3.2
+    );
+}
+
+/**
+ * Cancels the active trace on wall collision or failure, triggers failure animation,
+ * clears temporary path cells, and returns the player to a safe starting position.
+ * @param {string} [reason="TRACE FAILED"]
+ */
+function cancelTracing(reason = "TRACE FAILED") {
+    if (!traceState.isTracing) {
+        return;
+    }
+
+    // Snapshot broken path for short failure flash animation
+    traceState.failedPath = traceState.path.map((pt) => ({ ...pt }));
+    traceState.failureTimer = 0.55;
+
+    const safeOrigin = traceState.safeOrigin;
+    resetTracePath();
+    player.mode = "NORMAL";
+
