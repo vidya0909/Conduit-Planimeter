@@ -3661,3 +3661,410 @@ function advanceToNextLevel() {
         engine.selectedCell = null;
         engine.invalidCell = null;
         engine.invalidCellTimer = 0;
+        initializeLevel2();
+        resizeGrid();
+        return;
+    }
+
+    if (gameState.currentLevel === 3) {
+        clearInputState();
+        engine.selectedCell = null;
+        engine.invalidCell = null;
+        engine.invalidCellTimer = 0;
+        initializeLevel3();
+        resizeGrid();
+        return;
+    }
+    if (gameState.currentLevel === 4) {
+        clearInputState();
+        engine.selectedCell = null;
+        engine.invalidCell = null;
+        engine.invalidCellTimer = 0;
+        initializeLevel4();
+        resizeGrid();
+        return;
+    }
+    if (gameState.currentLevel === 5) {
+        clearInputState();
+        engine.selectedCell = null;
+        engine.invalidCell = null;
+        engine.invalidCellTimer = 0;
+        initializeLevel5();
+        resizeGrid();
+        return;
+    }
+
+    clearInputState();
+    engine.selectedCell = null;
+    engine.invalidCell = null;
+    engine.invalidCellTimer = 0;
+
+    level1State.showIntro = false;
+    level1State.showComplete = false;
+    level2State.showIntro = false;
+    level2State.showComplete = false;
+    level3State.showIntro = false;
+    level3State.showComplete = false;
+    inputSettings.movementAnimationSpeed = gameState.currentLevel === 1 ? LEVEL1_CONFIG.playerSpeed : 8.5;
+    gameState.gameRunning = true;
+    gameState.gamePaused = false;
+    gameState.isGameOver = false;
+    gameState.isVictory = false;
+    player.status = "ACTIVE";
+
+    initializeHealthSystem();
+    resetTerritoryState(false);
+    createGrid();
+    createPlayer();
+    resetSpotlight();
+    resetVisibility();
+    resetSurges();
+    resizeGrid();
+    showStatusNotice(`LEVEL ${gameState.currentLevel} â€” TARGET ${getLevelTarget(gameState.currentLevel)}%`);
+}
+
+/**
+ * Returns the required territory percentage for the given level.
+ * @param {number} level
+ * @returns {number}
+ */
+function getLevelTarget(level) {
+    return LEVEL_TARGETS[level] || 65;
+}
+
+/**
+ * Resets territory capture counters and animations (preserving score if advancing levels).
+ * @param {boolean} resetScore
+ */
+function resetTerritoryState(resetScore) {
+    territoryState.totalGridCells = GRID_LAYOUT.rows * GRID_LAYOUT.cols;
+    territoryState.capturedCells = 0;
+    territoryState.capturedPercentage = 0;
+    territoryState.animatedPercentage = 0;
+    territoryState.newlyCapturedCells = 0;
+    territoryState.previousCapturedCells = 0;
+    territoryState.lastCapturedArea = 0;
+    territoryState.lastCaptureBonus = 0;
+    territoryState.recentCells = [];
+    territoryState.captureAnimTimer = 0;
+    territoryState.captureParticles = [];
+    territoryState.levelCompleted = false;
+    territoryState.victoryTimer = 0;
+    gameState.territoryPercentage = 0;
+
+    if (resetScore) {
+        territoryState.currentScore = 0;
+        gameState.score = 0;
+    }
+}
+
+/**
+ * Toggles audio mute state via M shortcut.
+ */
+function toggleSound() {
+    settingsState.muted = !settingsState.muted;
+    gameState.soundEnabled = !settingsState.muted;
+    updateAudioVolumes();
+    saveGameProgress();
+    showStatusNotice(gameState.soundEnabled ? "SOUND: ON" : "SOUND: MUTED");
+    if (gameState.soundEnabled) playSoundEffect("ui");
+}
+
+/**
+ * Shows a brief HUD notification message.
+ * @param {string} message
+ */
+function showStatusNotice(message) {
+    engine.statusNotice = message;
+    engine.statusNoticeTimer = 1.6;
+}
+
+function goToMainMenu() {
+    clearInputState();
+    for (const state of [level1State, level2State, level3State, level4State, level5State]) {
+        state.showIntro = false;
+        state.showComplete = false;
+    }
+    gameState.gameRunning = false;
+    gameState.gamePaused = false;
+    gameState.isGameOver = false;
+    gameState.isVictory = false;
+    uiState.screen = "MAIN_MENU";
+    uiState.focusedButton = "";
+    uiState.hoveredButton = "";
+    setMusicScene("menu");
+}
+
+function getNextUncompletedLevel() {
+    for (let level = 1; level <= gameState.unlockedLevel; level++) {
+        if (!progressState.completedLevels.includes(level)) return level;
+    }
+    return Math.max(1, Math.min(5, gameState.unlockedLevel));
+}
+
+function startSelectedLevel(level) {
+    if (!Number.isInteger(level) || level < 1 || level > gameState.unlockedLevel) return false;
+    const initializers = [initializeLevel1, initializeLevel2, initializeLevel3, initializeLevel4, initializeLevel5];
+    initializers[level - 1]();
+    clearInputState();
+    return true;
+}
+
+function openSettings(returnScreen) {
+    uiState.settingsReturnScreen = returnScreen;
+    uiState.screen = "SETTINGS";
+    uiState.focusedButton = "";
+    uiState.hoveredButton = "";
+}
+
+function returnFromSettings() {
+    uiState.screen = uiState.settingsReturnScreen || "MAIN_MENU";
+    uiState.focusedButton = "";
+    uiState.hoveredButton = "";
+}
+
+function resumeGame() {
+    if (!gameState.gameRunning || gameState.isGameOver || gameState.isVictory) return;
+    gameState.gamePaused = false;
+    uiState.screen = "GAME";
+    player.status = "ACTIVE";
+    showStatusNotice("SYSTEM RESUMED");
+}
+
+function resetSavedProgress() {
+    try {
+        window.localStorage.removeItem(PROGRESS_STORAGE_KEY);
+        progressState.completedLevels = [];
+        progressState.bestScores = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+        progressState.totalScore = 0;
+        progressState.achievements = [];
+        uiState.achievementQueue = [];
+        uiState.activeAchievement = null;
+        uiState.achievementTimer = 0;
+        gameState.unlockedLevel = 1;
+        gameState.completedGame = false;
+        saveGameProgress();
+        showStatusNotice("PROGRESS RESET");
+    } catch (error) {
+        console.error("Unable to reset Conduit Planimeter progress.", error);
+        showStatusNotice("PROGRESS COULD NOT BE RESET");
+    }
+}
+
+function toggleFullscreen() {
+    if (document.fullscreenElement) {
+        document.exitFullscreen().catch((error) => {
+            console.warn("Unable to leave fullscreen mode.", error);
+            showStatusNotice("FULLSCREEN COULD NOT BE CLOSED");
+        });
+        return;
+    }
+    const target = document.documentElement;
+    if (!target.requestFullscreen) {
+        showStatusNotice("FULLSCREEN IS NOT AVAILABLE IN THIS BROWSER");
+        return;
+    }
+    target.requestFullscreen().catch((error) => {
+        console.warn("Unable to enter fullscreen mode.", error);
+        showStatusNotice("FULLSCREEN COULD NOT BE OPENED");
+    });
+}
+
+function drawGameButton(ctx, id, label, bounds, options = {}) {
+    const hovered = (uiState.hoveredButton === id || uiState.focusedButton === id) && !options.disabled;
+    const pulse = 0.5 + 0.5 * Math.sin(engine.elapsedTime * 3);
+    uiState.buttons[id] = { ...bounds, enabled: !options.disabled };
+    ctx.save();
+    ctx.fillStyle = options.disabled
+        ? "rgba(22, 32, 49, 0.78)"
+        : hovered
+            ? `rgba(8, 145, 178, ${0.42 + pulse * 0.16})`
+            : options.secondary
+                ? "rgba(23, 38, 62, 0.9)"
+                : "rgba(5, 90, 133, 0.68)";
+    ctx.fillRect(bounds.x, bounds.y, bounds.w, bounds.h);
+    ctx.strokeStyle = options.disabled ? "rgba(100, 116, 139, 0.45)" : hovered ? "#a5f3fc" : "#38bdf8";
+    ctx.shadowColor = options.disabled ? "transparent" : "#0891b2";
+    ctx.shadowBlur = hovered ? 17 : 6;
+    ctx.lineWidth = hovered ? 2 : 1.3;
+    ctx.strokeRect(bounds.x, bounds.y, bounds.w, bounds.h);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = options.disabled ? "#64748b" : "#e0f2fe";
+    ctx.font = '700 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, bounds.x + bounds.w / 2, bounds.y + bounds.h / 2);
+    ctx.restore();
+}
+
+function drawInterfaceBackdrop(ctx) {
+    ctx.save();
+    ctx.fillStyle = "rgba(2, 7, 18, 0.96)";
+    ctx.fillRect(0, 0, GAME_CONFIG.logicalWidth, GAME_CONFIG.logicalHeight);
+    const glow = 0.5 + 0.5 * Math.sin(engine.elapsedTime * 0.7);
+    const gradient = ctx.createRadialGradient(640, 280, 20, 640, 320, 620);
+    gradient.addColorStop(0, `rgba(8, 47, 86, ${0.35 + glow * 0.09})`);
+    gradient.addColorStop(1, "rgba(1, 5, 14, 0.05)");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, GAME_CONFIG.logicalWidth, GAME_CONFIG.logicalHeight);
+    ctx.strokeStyle = `rgba(34, 211, 238, ${0.12 + glow * 0.1})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 154);
+    ctx.lineTo(320, 154);
+    ctx.lineTo(370, 204);
+    ctx.moveTo(1280, 154);
+    ctx.lineTo(960, 154);
+    ctx.lineTo(910, 204);
+    ctx.moveTo(0, 628);
+    ctx.lineTo(390, 628);
+    ctx.lineTo(430, 588);
+    ctx.moveTo(1280, 628);
+    ctx.lineTo(890, 628);
+    ctx.lineTo(850, 588);
+    ctx.stroke();
+    ctx.restore();
+}
+
+function drawMenuTitle(ctx, title, subtitle) {
+    const pulse = 0.5 + 0.5 * Math.sin(engine.elapsedTime * 2.2);
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = '800 43px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#e0faff";
+    ctx.shadowColor = "#0891b2";
+    ctx.shadowBlur = 18 + pulse * 14;
+    ctx.fillText(title, 640, 104);
+    ctx.shadowBlur = 0;
+    ctx.font = '600 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#67e8f9";
+    ctx.fillText(subtitle, 640, 145);
+    ctx.restore();
+}
+
+function drawMainMenu(ctx) {
+    drawInterfaceBackdrop(ctx);
+    drawMenuTitle(ctx, "CONDUIT PLANIMETER", "MASTER THE ENERGY. CONTROL THE GRID.");
+    ctx.save();
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.font = '700 12px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#67e8f9";
+    ctx.fillText("SUBSTATION CONTROL", 160, 218);
+    ctx.font = '500 12px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillText("Five sectors. One unstable grid.", 160, 241);
+    ctx.fillText("Trace boundaries, capture territory,", 160, 261);
+    ctx.fillText("and stabilize the Plasma Core.", 160, 281);
+    ctx.restore();
+
+    const entries = [
+        ["playGame", "PLAY GAME"],
+        ["levelSelect", "LEVEL SELECT"],
+        ["howToPlay", "HOW TO PLAY"],
+        ["settings", "SETTINGS"],
+        ["credits", "CREDITS"]
+    ];
+    entries.forEach(([id, label], index) => {
+        drawGameButton(ctx, id, label, { x: 160, y: 318 + index * 54, w: 276, h: 42 });
+    });
+
+    drawMetallicPanel(ctx, 600, 222, 520, 342, "rgba(4, 17, 36, 0.82)", "#155e75");
+    ctx.save();
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.font = '700 14px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#bae6fd";
+    ctx.fillText("ENERGY NETWORK STATUS", 628, 256);
+    ctx.font = '500 11px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#94a3b8";
+    ctx.fillText(`SECTORS UNLOCKED: ${gameState.unlockedLevel} / 5`, 628, 290);
+    ctx.fillText(`SECTORS COMPLETED: ${progressState.completedLevels.length} / 5`, 628, 316);
+    ctx.fillText(`TOTAL SCORE: ${progressState.totalScore}`, 628, 342);
+    ctx.fillText(`ACHIEVEMENTS: ${progressState.achievements.length} / ${Object.keys(ACHIEVEMENT_DEFINITIONS).length}`, 628, 368);
+
+    const barX = 628;
+    const barY = 400;
+    const barW = 450;
+    ctx.fillStyle = "rgba(15, 35, 68, 0.9)";
+    ctx.fillRect(barX, barY, barW, 8);
+    ctx.fillStyle = "#22d3ee";
+    ctx.fillRect(barX, barY, barW * gameState.unlockedLevel / 5, 8);
+    ctx.strokeStyle = "rgba(103, 232, 249, 0.65)";
+    ctx.strokeRect(barX, barY, barW, 8);
+    ctx.font = '600 11px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#7dd3fc";
+    ctx.fillText("CURRENT OBJECTIVE", 628, 444);
+    ctx.fillStyle = "#e0f2fe";
+    const nextLevel = getNextUncompletedLevel();
+    ctx.fillText(`${String(nextLevel).padStart(2, "0")}  â€¢  ${LEVEL_CONFIGS[nextLevel - 1].name}`, 628, 469);
+    ctx.fillStyle = "#64748b";
+    ctx.fillText("ARROWS / WASD MOVE     SPACE TRACE     ESC PAUSE", 628, 525);
+    ctx.restore();
+
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.font = '500 10px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "rgba(148, 197, 255, 0.7)";
+    ctx.fillText("A plasma planimeter challenge â€¢ Progress saves automatically in this browser", 640, 656);
+    ctx.restore();
+}
+
+function drawLevelSelect(ctx) {
+    drawInterfaceBackdrop(ctx);
+    drawMenuTitle(ctx, "SECTOR SELECT", "CHOOSE AN UNLOCKED OPERATION");
+    const cardW = 210;
+    const cardH = 286;
+    const gap = 16;
+    const startX = (GAME_CONFIG.logicalWidth - (cardW * 5 + gap * 4)) / 2;
+    const top = 220;
+    for (let index = 0; index < LEVEL_CONFIGS.length; index++) {
+        const level = index + 1;
+        const config = LEVEL_CONFIGS[index];
+        const unlocked = level <= gameState.unlockedLevel;
+        const completed = progressState.completedLevels.includes(level);
+        const x = startX + index * (cardW + gap);
+        const y = top;
+        ctx.save();
+        ctx.fillStyle = unlocked ? "rgba(5, 22, 44, 0.92)" : "rgba(10, 15, 27, 0.88)";
+        ctx.fillRect(x, y, cardW, cardH);
+        ctx.strokeStyle = unlocked ? (completed ? "#34d399" : "#22d3ee") : "rgba(71, 85, 105, 0.7)";
+        ctx.lineWidth = uiState.hoveredButton === `level${level}` ? 2.4 : 1.2;
+        ctx.shadowColor = unlocked ? "#0891b2" : "transparent";
+        ctx.shadowBlur = uiState.hoveredButton === `level${level}` ? 18 : 6;
+        ctx.strokeRect(x, y, cardW, cardH);
+        ctx.shadowBlur = 0;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = '700 12px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.fillStyle = unlocked ? "#67e8f9" : "#64748b";
+        ctx.fillText(`LEVEL ${String(level).padStart(2, "0")}`, x + cardW / 2, y + 32);
+        ctx.font = '700 17px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.fillStyle = unlocked ? "#e0f2fe" : "#64748b";
+        const name = config.name.split(" ");
+        ctx.fillText(name.slice(0, Math.ceil(name.length / 2)).join(" "), x + cardW / 2, y + 78);
+        if (name.length > 1) ctx.fillText(name.slice(Math.ceil(name.length / 2)).join(" "), x + cardW / 2, y + 99);
+        ctx.font = '600 11px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.fillStyle = unlocked ? "#c4b5fd" : "#475569";
+        ctx.fillText(config.difficulty, x + cardW / 2, y + 137);
+        ctx.fillStyle = unlocked ? "#7dd3fc" : "#475569";
+        ctx.fillText(`TARGET  ${getLevelTarget(level)}%`, x + cardW / 2, y + 169);
+        ctx.fillStyle = completed ? "#34d399" : unlocked ? "#fbbf24" : "#64748b";
+        ctx.fillText(completed ? "COMPLETED" : unlocked ? "UNLOCKED" : "LOCKED", x + cardW / 2, y + 205);
+        ctx.fillStyle = unlocked ? "#cbd5e1" : "#475569";
+        ctx.fillText(completed ? `BEST SCORE  ${progressState.bestScores[level]}` : "BEST SCORE  â€”", x + cardW / 2, y + 232);
+        ctx.restore();
+        uiState.buttons[`level${level}`] = { x, y, w: cardW, h: cardH, enabled: unlocked };
+    }
+    drawGameButton(ctx, "back", "BACK TO MAIN MENU", { x: 500, y: 560, w: 280, h: 44 }, { secondary: true });
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.font = '500 10px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#64748b";
+    ctx.fillText("Complete each sector to unlock the next operation.", 640, 625);
+    ctx.restore();
+}
+
+function drawHowToPlay(ctx) {
+    drawInterfaceBackdrop(ctx);
