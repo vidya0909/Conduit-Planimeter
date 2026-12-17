@@ -8545,3 +8545,410 @@ function drawPlasmaPipes(ctx = engine.ctx) {
         tracePolyline(ctx, route);
         ctx.strokeStyle = "#040d1c";
         ctx.lineWidth = 5;
+        ctx.stroke();
+
+        // 3. Soft static cyan plasma base glow
+        tracePolyline(ctx, route);
+        ctx.strokeStyle = "rgba(34, 211, 238, 0.3)";
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // 4. Animated flowing cyan energy pulses
+        tracePolyline(ctx, route);
+        ctx.save();
+        ctx.setLineDash([18, 20]);
+        ctx.lineDashOffset = flowOffset;
+        ctx.strokeStyle = "rgba(103, 232, 249, 0.88)";
+        ctx.shadowColor = "rgba(34, 211, 238, 0.9)";
+        ctx.shadowBlur = 10;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    // Glowing power junction nodes
+    for (const node of SPARK_JUNCTIONS) {
+        ctx.fillStyle = "#1b3a66";
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.78)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "rgba(186, 245, 255, 0.75)";
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, 2, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // Small electrical sparks at junctions
+    for (const spark of engine.sparks) {
+        const alpha = Math.max(0, spark.life / spark.maxLife);
+        ctx.save();
+        ctx.strokeStyle = `rgba(186, 245, 255, ${alpha})`;
+        ctx.shadowColor = "rgba(34, 211, 238, 0.95)";
+        ctx.shadowBlur = 8;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(spark.x, spark.y);
+        ctx.lineTo(spark.midX, spark.midY);
+        ctx.lineTo(spark.endX, spark.endY);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Preserved Phase 3 conduit entry point delegating to drawPlasmaPipes().
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawConduits(ctx = engine.ctx) {
+    drawPlasmaPipes(ctx);
+}
+
+/**
+ * Helper to draw a beveled metallic substation panel.
+ */
+function drawMetallicPanel(ctx, x, y, w, h, fillColor, borderColor) {
+    ctx.fillStyle = fillColor;
+    ctx.fillRect(x, y, w, h);
+
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x, y, w, h);
+
+    ctx.strokeStyle = "rgba(148, 197, 255, 0.14)";
+    ctx.beginPath();
+    ctx.moveTo(x + 2, y + 2);
+    ctx.lineTo(x + w - 2, y + 2);
+    ctx.stroke();
+}
+
+/**
+ * Traces a polyline path on the canvas context.
+ */
+function tracePolyline(ctx, points) {
+    if (points.length === 0) {
+        return;
+    }
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) {
+        ctx.lineTo(points[i].x, points[i].y);
+    }
+}
+
+/**
+ * Draws the centered 20x20 square substation grid, cell states, glowing cyan grid lines,
+ * visible intersections, and interactive cell highlights.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawGrid(ctx = engine.ctx) {
+    const { x, y, size } = GRID_LAYOUT;
+    const pulse = 0.5 + 0.5 * Math.sin(engine.elapsedTime * 1.6);
+
+    ctx.save();
+
+    // Subtle neon floor surface gradient beneath the 400 grid cells
+    const floorGrad = ctx.createRadialGradient(
+        x + size / 2,
+        y + size / 2,
+        24,
+        x + size / 2,
+        y + size / 2,
+        size * 0.72
+    );
+    floorGrad.addColorStop(0, "rgba(14, 47, 94, 0.55)");
+    floorGrad.addColorStop(0.65, "rgba(7, 22, 48, 0.78)");
+    floorGrad.addColorStop(1, "rgba(4, 12, 28, 0.92)");
+
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(x, y, size, size);
+
+    drawGridCells(ctx);
+    drawGridLines(ctx);
+    drawGridObstacles(ctx);
+    highlightSelectedCell(ctx);
+
+    // Glowing outer containment boundary around the 20x20 grid
+    ctx.strokeStyle = `rgba(56, 189, 248, ${0.72 + pulse * 0.22})`;
+    ctx.shadowColor = "rgba(34, 211, 238, 0.7)";
+    ctx.shadowBlur = 15;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, size, size);
+
+    ctx.restore();
+}
+
+/**
+ * Renders all visible cells in the 20x20 grid based on their cell type.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawGridCells(ctx = engine.ctx) {
+    const { rows, cols } = GRID_LAYOUT;
+    if (grid.length !== rows) {
+        return;
+    }
+
+    ctx.save();
+
+    for (let row = 0; row < rows; row++) {
+        for (let col = 0; col < cols; col++) {
+            const cell = grid[row][col];
+            if (!cell.isVisible) {
+                continue;
+            }
+
+            switch (cell.type) {
+                case CELL_TYPES.CAPTURED:
+                    ctx.fillStyle = "rgba(30, 96, 230, 0.44)";
+                    ctx.fillRect(cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2);
+                    ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(cell.x + 1.5, cell.y + 1.5, cell.width - 3, cell.height - 3);
+                    break;
+                case CELL_TYPES.WALL:
+                    ctx.fillStyle = gameState.currentLevel >= 2 ? "#1e293b" : "#334155";
+                    ctx.fillRect(cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2);
+                    ctx.strokeStyle = gameState.currentLevel >= 2 ? "#475569" : "#64748b";
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(cell.x + 2.5, cell.y + 2.5, cell.width - 5, cell.height - 5);
+                    ctx.fillStyle = gameState.currentLevel >= 2 ? "rgba(249, 115, 22, 0.45)" : "rgba(148, 163, 184, 0.45)";
+                    ctx.fillRect(cell.x + 5, cell.y + 5, 2, 2);
+                    ctx.fillRect(cell.x + cell.width - 7, cell.y + cell.height - 7, 2, 2);
+                    break;
+                case CELL_TYPES.HAZARD:
+                    ctx.fillStyle = "rgba(239, 68, 68, 0.42)";
+                    ctx.fillRect(cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2);
+                    break;
+                case CELL_TYPES.PLAYER:
+                    if (cell.isCaptured) {
+                        ctx.fillStyle = "rgba(30, 96, 230, 0.44)";
+                        ctx.fillRect(cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2);
+                    }
+                    ctx.fillStyle = "rgba(34, 211, 238, 0.18)";
+                    ctx.fillRect(cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2);
+                    ctx.strokeStyle = "rgba(103, 232, 249, 0.72)";
+                    ctx.lineWidth = 1.2;
+                    ctx.strokeRect(cell.x + 1.5, cell.y + 1.5, cell.width - 3, cell.height - 3);
+                    break;
+                case CELL_TYPES.TRACE:
+                    ctx.fillStyle = "rgba(34, 211, 238, 0.48)";
+                    ctx.fillRect(cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2);
+                    break;
+                case CELL_TYPES.EMPTY:
+                default:
+                    // Subtle dark navy cell fill preserving neon floor gradient
+                    ctx.fillStyle = "rgba(5, 16, 38, 0.35)";
+                    ctx.fillRect(cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2);
+                    break;
+            }
+        }
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Draws glowing cyan grid lines and crisp visible intersections for the 20x20 grid.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawGridLines(ctx = engine.ctx) {
+    const { x, y, size, rows, cols, cellSize } = GRID_LAYOUT;
+    const pulse = 0.5 + 0.5 * Math.sin(engine.elapsedTime * 1.6);
+
+    ctx.save();
+
+    // Thin glowing cyan grid lines (batched in one path for performance)
+    ctx.strokeStyle = `rgba(34, 211, 238, ${0.22 + pulse * 0.06})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+
+    for (let c = 1; c < cols; c++) {
+        const gx = x + c * cellSize;
+        ctx.moveTo(gx, y);
+        ctx.lineTo(gx, y + size);
+    }
+
+    for (let r = 1; r < rows; r++) {
+        const gy = y + r * cellSize;
+        ctx.moveTo(x, gy);
+        ctx.lineTo(x + size, gy);
+    }
+    ctx.stroke();
+
+    // Subtle quadrant center axes (row 10 / col 10)
+    ctx.strokeStyle = "rgba(96, 165, 250, 0.28)";
+    ctx.beginPath();
+    ctx.moveTo(x + size / 2, y);
+    ctx.lineTo(x + size / 2, y + size);
+    ctx.moveTo(x, y + size / 2);
+    ctx.lineTo(x + size, y + size / 2);
+    ctx.stroke();
+
+    // Clearly visible grid intersections
+    ctx.fillStyle = `rgba(125, 211, 252, ${0.5 + pulse * 0.16})`;
+    for (let row = 1; row < rows; row++) {
+        const iy = y + row * cellSize;
+        for (let col = 1; col < cols; col++) {
+            const ix = x + col * cellSize;
+            ctx.fillRect(ix - 1, iy - 1, 2, 2);
+        }
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Highlights hovered and clicked cells and displays their row/column coordinates.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function highlightSelectedCell(ctx = engine.ctx) {
+    const { hoveredCell, selectedCell, invalidCell, invalidCellTimer } = engine;
+
+    ctx.save();
+
+    // Highlight clicked/selected cell
+    if (selectedCell) {
+        ctx.fillStyle = "rgba(56, 189, 248, 0.28)";
+        ctx.fillRect(
+            selectedCell.x + 1,
+            selectedCell.y + 1,
+            selectedCell.width - 2,
+            selectedCell.height - 2
+        );
+
+        ctx.strokeStyle = "#67e8f9";
+        ctx.shadowColor = "rgba(34, 211, 238, 0.9)";
+        ctx.shadowBlur = 10;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(
+            selectedCell.x + 1,
+            selectedCell.y + 1,
+            selectedCell.width - 2,
+            selectedCell.height - 2
+        );
+    }
+
+    // Highlight hovered cell with valid/invalid movement cue
+    if (hoveredCell) {
+        const isInvalidHover =
+            hoveredCell.type === CELL_TYPES.WALL || hoveredCell.type === CELL_TYPES.HAZARD;
+        const isValidStep = isValidMouseNeighbor(hoveredCell);
+
+        if (isInvalidHover) {
+            ctx.shadowBlur = 8;
+            ctx.shadowColor = "rgba(249, 115, 22, 0.85)";
+            ctx.fillStyle = "rgba(249, 115, 22, 0.24)";
+            ctx.strokeStyle = "#fb923c";
+        } else if (isValidStep) {
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = "rgba(52, 211, 153, 0.85)";
+            ctx.fillStyle = "rgba(52, 211, 153, 0.22)";
+            ctx.strokeStyle = "#6ee7b7";
+        } else {
+            ctx.shadowBlur = 8;
+            ctx.shadowColor = "rgba(125, 211, 252, 0.85)";
+            ctx.fillStyle = "rgba(125, 211, 252, 0.2)";
+            ctx.strokeStyle = "#bae6fd";
+        }
+
+        ctx.fillRect(
+            hoveredCell.x + 1,
+            hoveredCell.y + 1,
+            hoveredCell.width - 2,
+            hoveredCell.height - 2
+        );
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(
+            hoveredCell.x + 0.5,
+            hoveredCell.y + 0.5,
+            hoveredCell.width - 1,
+            hoveredCell.height - 1
+        );
+    }
+
+    // Flash invalid movement indicator on blocked cell click/bump
+    if (invalidCell && invalidCellTimer > 0) {
+        const alpha = invalidCellTimer / 0.35;
+        ctx.strokeStyle = `rgba(239, 68, 68, ${alpha})`;
+        ctx.shadowColor = "rgba(239, 68, 68, 0.9)";
+        ctx.shadowBlur = 10;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(
+            invalidCell.x + 1,
+            invalidCell.y + 1,
+            invalidCell.width - 2,
+            invalidCell.height - 2
+        );
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Highlights the enclosed polygon with glowing cyan effects and displays
+ * an animated temporary area label centered inside the polygon.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawPolygonPreview(ctx = engine.ctx) {
+    if (areaState.previewTimer <= 0 || areaState.vertices.length < 3) {
+        return;
+    }
+
+    const fadeRatio = Math.min(1, areaState.previewTimer / 0.8);
+    const pulse = 0.5 + 0.5 * Math.sin(engine.elapsedTime * 4.5);
+    const verts = areaState.vertices;
+
+    ctx.save();
+
+    // Build closed polygon path in screen coordinates
+    ctx.beginPath();
+    ctx.moveTo(verts[0].screenX, verts[0].screenY);
+    for (let i = 1; i < verts.length; i++) {
+        ctx.lineTo(verts[i].screenX, verts[i].screenY);
+    }
+    ctx.closePath();
+
+    // Glowing cyan enclosed area fill
+    ctx.fillStyle = `rgba(34, 211, 238, ${(0.16 + pulse * 0.08) * fadeRatio})`;
+    ctx.fill();
+
+    // Glowing cyan polygon perimeter stroke
+    ctx.strokeStyle = `rgba(103, 232, 249, ${0.88 * fadeRatio})`;
+    ctx.shadowColor = "rgba(34, 211, 238, 0.95)";
+    ctx.shadowBlur = 14;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Highlight polygon corner vertices
+    ctx.fillStyle = `rgba(224, 242, 254, ${0.95 * fadeRatio})`;
+    for (const v of verts) {
+        ctx.beginPath();
+        ctx.arc(v.screenX, v.screenY, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // Animated temporary area label inside the polygon
+    const displayVal = areaState.animatedArea >= areaState.area - 0.01
+        ? areaState.area
+        : Math.round(areaState.animatedArea);
+    const labelText = `${displayVal} uÂ²`;
+    const subText = `${areaState.percentage.toFixed(2)}%`;
+
+    ctx.shadowBlur = 10;
+    ctx.shadowColor = "rgba(6, 182, 212, 0.9)";
+    ctx.fillStyle = `rgba(3, 12, 28, ${0.78 * fadeRatio})`;
+    ctx.fillRect(areaState.centerX - 42, areaState.centerY - 17, 84, 34);
+    ctx.strokeStyle = `rgba(56, 189, 248, ${0.75 * fadeRatio})`;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(areaState.centerX - 42, areaState.centerY - 17, 84, 34);
+
+    ctx.shadowBlur = 0;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = '700 12px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = `rgba(236, 254, 255, ${fadeRatio})`;
