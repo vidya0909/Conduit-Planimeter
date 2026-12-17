@@ -5289,3 +5289,410 @@ function cancelTracing(reason = "TRACE FAILED") {
     resetTracePath();
     player.mode = "NORMAL";
 
+    // Clear player's current cell before returning to safe origin
+    const currCell = grid[player.playerRow] && grid[player.playerRow][player.playerCol];
+    if (currCell && currCell.type === CELL_TYPES.PLAYER) {
+        currCell.type = currCell.isCaptured ? CELL_TYPES.CAPTURED : CELL_TYPES.EMPTY;
+        currCell.isOccupied = false;
+    }
+
+    // Return player to valid safe starting position
+    if (safeOrigin && grid[safeOrigin.row] && grid[safeOrigin.row][safeOrigin.col]) {
+        const safeCell = grid[safeOrigin.row][safeOrigin.col];
+        safeCell.type = CELL_TYPES.PLAYER;
+        safeCell.isOccupied = true;
+
+        player.playerRow = safeOrigin.row;
+        player.playerCol = safeOrigin.col;
+        player.playerX = safeCell.x + safeCell.width / 2;
+        player.playerY = safeCell.y + safeCell.height / 2;
+        player.startX = player.playerX;
+        player.startY = player.playerY;
+        player.targetX = player.playerX;
+        player.targetY = player.playerY;
+        player.isMoving = false;
+        player.moveProgress = 1;
+        player.trail = [];
+
+        gameState.playerPosition = {
+            row: safeOrigin.row,
+            col: safeOrigin.col,
+            x: player.playerX,
+            y: player.playerY
+        };
+    }
+
+    player.blockedTimer = 0.32;
+    setTraceFeedback(reason, "ERROR", 2.6);
+}
+
+/**
+ * Clears the active trace array and restores any TRACE cells on the grid to EMPTY.
+ */
+function resetTracePath() {
+    for (const pt of traceState.path) {
+        const cell = grid[pt.row] && grid[pt.row][pt.col];
+        if (cell && cell.type === CELL_TYPES.TRACE) {
+            cell.type = cell.isCaptured ? CELL_TYPES.CAPTURED : CELL_TYPES.EMPTY;
+            cell.isOccupied = false;
+        }
+    }
+
+    // Safety sweep in case any stray TRACE cell exists
+    for (let r = 0; r < grid.length; r++) {
+        for (let c = 0; c < grid[r].length; c++) {
+            if (grid[r][c].type === CELL_TYPES.TRACE) {
+                grid[r][c].type = grid[r][c].isCaptured ? CELL_TYPES.CAPTURED : CELL_TYPES.EMPTY;
+                grid[r][c].isOccupied = false;
+            }
+        }
+    }
+
+    traceState.isTracing = false;
+    traceState.path = [];
+    traceState.startPoint = null;
+    traceState.safeOrigin = null;
+}
+
+/**
+ * Updates tracing animations, trail energy particles, and feedback timers.
+ * @param {number} deltaTime
+ */
+function updateTracing(deltaTime) {
+    if (traceState.closingTimer > 0) {
+        traceState.closingTimer = Math.max(0, traceState.closingTimer - deltaTime);
+        if (traceState.closingTimer === 0) {
+            traceState.closingPoint = null;
+            traceState.completedPath = [];
+        }
+    }
+
+    if (traceState.failureTimer > 0) {
+        traceState.failureTimer = Math.max(0, traceState.failureTimer - deltaTime);
+        if (traceState.failureTimer === 0) {
+            traceState.failedPath = [];
+        }
+    }
+
+    if (traceState.feedbackTimer > 0) {
+        traceState.feedbackTimer = Math.max(0, traceState.feedbackTimer - deltaTime);
+        if (traceState.feedbackTimer === 0) {
+            traceState.feedbackMessage = "";
+        }
+    }
+
+    for (let i = traceState.trailParticles.length - 1; i >= 0; i--) {
+        const p = traceState.trailParticles[i];
+        p.x += p.vx * deltaTime;
+        p.y += p.vy * deltaTime;
+        p.life -= deltaTime;
+        if (p.life <= 0) {
+            traceState.trailParticles.splice(i, 1);
+        }
+    }
+
+    // Emit occasional ambient plasma sparks along active trace segments
+    if (traceState.isTracing && traceState.path.length > 0 && traceState.trailParticles.length < 28) {
+        if (Math.random() < deltaTime * 12) {
+            const pt = traceState.path[Math.floor(Math.random() * traceState.path.length)];
+            traceState.trailParticles.push({
+                x: pt.x + (Math.random() - 0.5) * 8,
+                y: pt.y + (Math.random() - 0.5) * 8,
+                vx: (Math.random() - 0.5) * 14,
+                vy: -(6 + Math.random() * 14),
+                life: 0.45,
+                maxLife: 0.45,
+                size: 1.2 + Math.random() * 1.2
+            });
+        }
+    }
+}
+
+/**
+ * Initiates smooth grid-cell movement in the given direction if valid,
+ * integrates boundary tracing validation, closure, and wall failure handling.
+ * @param {"UP"|"DOWN"|"LEFT"|"RIGHT"} direction
+ * @returns {boolean} True if movement started, false if blocked or busy.
+ */
+function movePlayer(direction) {
+    if (!canAcceptGameplayInput() || player.isMoving) {
+        return false;
+    }
+
+    const vec = DIRECTION_VECTORS[direction];
+    if (!vec) {
+        return false;
+    }
+
+    player.playerDirection = direction;
+    const nextRow = player.playerRow + vec.dr;
+    const nextCol = player.playerCol + vec.dc;
+
+    // Handle wall or grid-boundary collisions
+    if (checkPlayerCollision(nextRow, nextCol)) {
+        const isOutOfBounds =
+            nextRow < 0 ||
+            nextRow >= GRID_LAYOUT.rows ||
+            nextCol < 0 ||
+            nextCol >= GRID_LAYOUT.cols;
+
+        if (traceState.isTracing && !isOutOfBounds) {
+            // Colliding with an invalid WALL cell cancels the active trace
+            if (grid[nextRow] && grid[nextRow][nextCol]) {
+                engine.invalidCell = grid[nextRow][nextCol];
+                engine.invalidCellTimer = 0.35;
+            }
+            cancelTracing("WALL COLLISION â€” TRACE FAILED");
+            return false;
+        }
+
+        player.blockedTimer = 0.24;
+        player.blockedDir = direction;
+        if (traceState.isTracing && isOutOfBounds) {
+            setTraceFeedback("GRID BOUNDARY â€” STAY INSIDE GRID", "ERROR", 1.5);
+        } else if (grid[nextRow] && grid[nextRow][nextCol]) {
+            engine.invalidCell = grid[nextRow][nextCol];
+            engine.invalidCellTimer = 0.28;
+        }
+        return false;
+    }
+
+    // Validate tracing path rules (adjacency, self-intersection, loop closure)
+    let isClosingLoop = false;
+    if (traceState.isTracing) {
+        const validation = validateTracePath(nextRow, nextCol);
+        if (!validation.valid) {
+            player.blockedTimer = 0.24;
+            player.blockedDir = direction;
+            if (grid[nextRow] && grid[nextRow][nextCol]) {
+                engine.invalidCell = grid[nextRow][nextCol];
+                engine.invalidCellTimer = 0.3;
+            }
+            setTraceFeedback(validation.reason, "ERROR", 1.8);
+            return false;
+        }
+        isClosingLoop = validation.isClosing;
+    }
+
+    // Update previous cell state (TRACE if tracing, preserve CAPTURED if captured, else EMPTY)
+    const prevCell = grid[player.playerRow][player.playerCol];
+    if (prevCell) {
+        if (traceState.isTracing) {
+            prevCell.type = CELL_TYPES.TRACE;
+            prevCell.isOccupied = true;
+        } else if (prevCell.isCaptured) {
+            prevCell.type = CELL_TYPES.CAPTURED;
+            prevCell.isOccupied = false;
+        } else {
+            prevCell.type = CELL_TYPES.EMPTY;
+            prevCell.isOccupied = false;
+        }
+    }
+
+    // Mark next cell as PLAYER
+    const nextCell = grid[nextRow][nextCol];
+    nextCell.type = CELL_TYPES.PLAYER;
+    nextCell.isOccupied = true;
+
+    player.playerRow = nextRow;
+    player.playerCol = nextCol;
+    player.playerSpeed = inputSettings.movementAnimationSpeed;
+    player.startX = player.playerX;
+    player.startY = player.playerY;
+    player.targetX = nextCell.x + nextCell.width / 2;
+    player.targetY = nextCell.y + nextCell.height / 2;
+    player.moveProgress = 0;
+    player.isMoving = true;
+    const now = performance.now() / 1000;
+    if (now - audioState.lastMovementSoundAt >= 0.13) {
+        playSoundEffect("move");
+        audioState.lastMovementSoundAt = now;
+    }
+
+    gameState.playerPosition = {
+        row: nextRow,
+        col: nextCol,
+        x: player.playerX,
+        y: player.playerY
+    };
+
+    if (traceState.isTracing) {
+        if (isClosingLoop) {
+            completeTracing(nextCell);
+        } else {
+            addTracePoint(nextRow, nextCol);
+        }
+    }
+
+    if (tutorialState.active) {
+        tutorialState.hasMoved = true;
+    }
+
+    return true;
+}
+
+/**
+ * Maps a KeyboardEvent to a cardinal movement direction.
+ * @param {KeyboardEvent} event
+ * @returns {"UP"|"DOWN"|"LEFT"|"RIGHT"|null}
+ */
+function mapKeyToDirection(event) {
+    switch (event.key) {
+        case "ArrowUp":
+        case "w":
+        case "W":
+            return "UP";
+        case "ArrowDown":
+        case "s":
+        case "S":
+            return "DOWN";
+        case "ArrowLeft":
+        case "a":
+        case "A":
+            return "LEFT";
+        case "ArrowRight":
+        case "d":
+        case "D":
+            return "RIGHT";
+        default:
+            return null;
+    }
+}
+
+/**
+ * Handles keyboard shortcuts (ESC, R, M) and Arrow/WASD movement input.
+ * Prevents unwanted OS repeat floods and browser scrolling on arrow keys.
+ * @param {KeyboardEvent} event
+ */
+function handleKeyDown(event) {
+    if (event.isTrusted) {
+        unlockAudioContext();
+    }
+    if (event.key.startsWith("Arrow") || event.code === "Space" || event.key === " ") {
+        event.preventDefault();
+    }
+
+    // Ignore automatic OS key-repeat events to avoid duplicate movement triggers
+    if (event.repeat) {
+        return;
+    }
+
+    if (event.key === "Escape") {
+        if (uiState.screen === "SETTINGS") {
+            returnFromSettings();
+        } else if (uiState.screen === "RESET_CONFIRM") {
+            uiState.screen = "SETTINGS";
+        } else if (uiState.screen === "LEVEL_SELECT" || uiState.screen === "HOW_TO_PLAY" || uiState.screen === "CREDITS") {
+            goToMainMenu();
+        } else if (uiState.screen === "GAME" && (
+            level1State.showIntro || level2State.showIntro || level3State.showIntro ||
+            level4State.showIntro || level5State.showIntro
+        )) {
+            goToMainMenu();
+        } else {
+            togglePause();
+        }
+        return;
+    }
+
+    if (uiState.screen !== "GAME") {
+        const enabledButtons = Object.keys(uiState.buttons).filter((id) => uiState.buttons[id].enabled);
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            if (enabledButtons.length > 0) {
+                let index = enabledButtons.indexOf(uiState.focusedButton);
+                index = event.key === "ArrowDown"
+                    ? (index + 1 + enabledButtons.length) % enabledButtons.length
+                    : (index - 1 + enabledButtons.length) % enabledButtons.length;
+                uiState.focusedButton = enabledButtons[index];
+            }
+            return;
+        }
+        if (event.key === "Enter" || event.code === "Space" || event.key === " ") {
+            const id = uiState.focusedButton || enabledButtons[0];
+            if (id) {
+                playSoundEffect("ui");
+                activateInterfaceButton(id);
+            }
+            return;
+        }
+        return;
+    }
+
+    if (event.key === "r" || event.key === "R") {
+        if (uiState.screen !== "GAME") return;
+        if (!level1State.showIntro && !level2State.showIntro && !level3State.showIntro && !level4State.showIntro && !level5State.showIntro) {
+            restartCurrentLevel();
+        }
+        return;
+    }
+
+    if (level1State.showIntro && (event.key === "Enter" || event.code === "Space" || event.key === " ")) {
+        startLevel1();
+        return;
+    }
+
+    if (level2State.showIntro && (event.key === "Enter" || event.code === "Space" || event.key === " ")) {
+        startLevel2();
+        return;
+    }
+
+    if (level3State.showIntro && (event.key === "Enter" || event.code === "Space" || event.key === " ")) {
+        startLevel3();
+        return;
+    }
+    if (level4State.showIntro && (event.key === "Enter" || event.code === "Space" || event.key === " ")) {
+        startLevel4();
+        return;
+    }
+    if (level5State.showIntro && (event.key === "Enter" || event.code === "Space" || event.key === " ")) {
+        startLevel5();
+        return;
+    }
+
+    if ((event.key === "Enter" || event.key === "n" || event.key === "N") && territoryState.levelCompleted) {
+        advanceToNextLevel();
+        return;
+    }
+
+    if (event.key === "Enter" && gameState.isGameOver) {
+        restartCurrentLevel();
+        return;
+    }
+
+    if (event.key === "m" || event.key === "M") {
+        toggleSound();
+        return;
+    }
+
+    if (!inputSettings.keyboardEnabled || !canAcceptGameplayInput()) {
+        return;
+    }
+
+    if (event.code === "Space" || event.key === " ") {
+        inputSettings.currentInputMethod = "KEYBOARD";
+        startTracing();
+        return;
+    }
+
+    const direction = mapKeyToDirection(event);
+    if (!direction) {
+        return;
+    }
+
+    inputSettings.currentInputMethod = "KEYBOARD";
+
+    if (!engine.activeKeys.includes(direction)) {
+        engine.activeKeys.push(direction);
+    }
+
+    // Trigger immediate single-step move if ready
+    if (!player.isMoving) {
+        if (movePlayer(direction)) {
+            engine.repeatTimer = inputSettings.movementRepeatDelay;
+        }
+    }
+}
+
+/**
+ * Removes released movement keys from the active input queue.
+ * @param {KeyboardEvent} event
