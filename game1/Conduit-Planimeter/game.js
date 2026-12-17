@@ -7731,3 +7731,410 @@ function drawSpotlight(ctx = engine.ctx) {
     drawSpotlightSource(ctx);
 }
 
+/**
+ * Draws the transparent cyan/blue cone-shaped spotlight beam clipped cleanly
+ * inside the grid & relay trench so HUD elements are never covered.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawSpotlightBeam(ctx = engine.ctx) {
+    const {
+        spotlightPositionX: sx,
+        spotlightPositionY: sy,
+        spotlightAngle: angle,
+        spotlightRadius: radius,
+        spotlightConeWidth: coneWidth,
+        intensity,
+        pulsePhase
+    } = spotlight;
+
+    if (intensity <= 0.01 || radius <= 0 || coneWidth <= 0) {
+        return;
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(pulsePhase);
+    const halfCone = coneWidth / 2;
+    const startAngle = angle - halfCone;
+    const endAngle = angle + halfCone;
+
+    ctx.save();
+
+    // Clip beam inside the grid + relay trench bounds to keep HUD crisp
+    const pad = 22;
+    ctx.beginPath();
+    ctx.rect(
+        GRID_LAYOUT.x - pad,
+        GRID_LAYOUT.y - pad,
+        GRID_LAYOUT.size + pad * 2,
+        GRID_LAYOUT.size + pad * 2
+    );
+    ctx.clip();
+
+    // Soft outer electric-blue cone
+    const outerGrad = ctx.createRadialGradient(sx, sy, 8, sx, sy, radius);
+    outerGrad.addColorStop(0, `rgba(165, 243, 252, ${(0.34 + pulse * 0.06) * intensity})`);
+    outerGrad.addColorStop(0.35, `rgba(34, 211, 238, ${(0.20 + pulse * 0.05) * intensity})`);
+    outerGrad.addColorStop(0.75, `rgba(14, 116, 214, ${0.09 * intensity})`);
+    outerGrad.addColorStop(1, "rgba(6, 24, 58, 0)");
+
+    ctx.fillStyle = outerGrad;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.arc(sx, sy, radius, startAngle, endAngle);
+    ctx.closePath();
+    ctx.fill();
+
+    // Brighter inner cyan core cone
+    const innerHalf = halfCone * 0.52;
+    const innerGrad = ctx.createRadialGradient(sx, sy, 4, sx, sy, radius * 0.85);
+    innerGrad.addColorStop(0, `rgba(224, 242, 254, ${0.26 * intensity})`);
+    innerGrad.addColorStop(0.5, `rgba(56, 189, 248, ${0.12 * intensity})`);
+    innerGrad.addColorStop(1, "rgba(56, 189, 248, 0)");
+
+    ctx.fillStyle = innerGrad;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.arc(sx, sy, radius * 0.85, angle - innerHalf, angle + innerHalf);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle glowing cone edge rays
+    ctx.strokeStyle = `rgba(103, 232, 249, ${0.22 * intensity})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + Math.cos(startAngle) * radius, sy + Math.sin(startAngle) * radius);
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + Math.cos(endAngle) * radius, sy + Math.sin(endAngle) * radius);
+    ctx.stroke();
+
+    // Glowing dust/plasma motes suspended inside the spotlight cone
+    for (const p of spotlight.beamParticles) {
+        const pDist = p.distFactor * radius;
+        const pAngle = angle + p.angleRatio * halfCone;
+        const px = sx + Math.cos(pAngle) * pDist;
+        const py = sy + Math.sin(pAngle) * pDist;
+        const fade = (1 - p.distFactor) * (0.55 + 0.45 * Math.sin(pulsePhase + p.phase));
+
+        ctx.fillStyle = `rgba(186, 245, 255, ${fade * 0.75 * intensity})`;
+        ctx.beginPath();
+        ctx.arc(px, py, p.size, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Draws the futuristic circular searchlight source housing and rotating emitter rim.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawSpotlightSource(ctx = engine.ctx) {
+    const {
+        spotlightPositionX: sx,
+        spotlightPositionY: sy,
+        spotlightAngle: angle,
+        spotlightConeWidth: coneWidth,
+        intensity,
+        pulsePhase
+    } = spotlight;
+
+    if (intensity <= 0.01) {
+        return;
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(pulsePhase);
+
+    ctx.save();
+    ctx.globalAlpha *= intensity;
+
+    // Outer metallic emitter bezel
+    ctx.fillStyle = "rgba(6, 18, 40, 0.85)";
+    ctx.strokeStyle = `rgba(56, 189, 248, ${0.72 + pulse * 0.25})`;
+    ctx.shadowColor = "rgba(34, 211, 238, 0.9)";
+    ctx.shadowBlur = 12;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Rotating directional aperture arc
+    ctx.strokeStyle = "#a5f3fc";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 8, angle - coneWidth * 0.35, angle + coneWidth * 0.35);
+    ctx.stroke();
+
+    // Glowing searchlight lens core
+    const lensGrad = ctx.createRadialGradient(sx, sy, 1, sx, sy, 6);
+    lensGrad.addColorStop(0, "#ffffff");
+    lensGrad.addColorStop(0.5, "#67e8f9");
+    lensGrad.addColorStop(1, "rgba(34, 211, 238, 0)");
+
+    ctx.fillStyle = lensGrad;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+}
+
+/**
+ * Updates territory capture wave animation, particles, and percentage counter.
+ * @param {number} deltaTime
+ */
+function updateTerritoryEffects(deltaTime) {
+    if (territoryState.captureAnimTimer > 0) {
+        territoryState.captureAnimTimer = Math.max(0, territoryState.captureAnimTimer - deltaTime);
+        if (territoryState.captureAnimTimer === 0) {
+            territoryState.recentCells = [];
+        }
+    }
+
+    if (territoryState.animatedPercentage < territoryState.capturedPercentage) {
+        const step = Math.max(8, (territoryState.capturedPercentage - territoryState.animatedPercentage) * 6) * deltaTime;
+        territoryState.animatedPercentage = Math.min(
+            territoryState.capturedPercentage,
+            territoryState.animatedPercentage + step
+        );
+    }
+
+    if (territoryState.levelCompleted) {
+        territoryState.victoryTimer += deltaTime;
+    }
+
+    for (let i = territoryState.captureParticles.length - 1; i >= 0; i--) {
+        const p = territoryState.captureParticles[i];
+        p.x += p.vx * deltaTime;
+        p.y += p.vy * deltaTime;
+        p.life -= deltaTime;
+        if (p.life <= 0) {
+            territoryState.captureParticles.splice(i, 1);
+        }
+    }
+}
+
+/**
+ * Animates the calculated polygon area readout and preview fade timer.
+ * @param {number} deltaTime
+ */
+function updateAreaPreview(deltaTime) {
+    if (areaState.previewTimer > 0) {
+        areaState.previewTimer = Math.max(0, areaState.previewTimer - deltaTime);
+    }
+    if (areaState.animatedArea < areaState.area) {
+        const step = Math.max(0.5, areaState.area * 3.2) * deltaTime;
+        areaState.animatedArea = Math.min(areaState.area, areaState.animatedArea + step);
+    }
+}
+
+/**
+ * Advances floating ambient particles using delta time and wraps them seamlessly.
+ * @param {number} deltaTime
+ */
+function updateParticles(deltaTime) {
+    const { logicalWidth, logicalHeight } = GAME_CONFIG;
+
+    for (const p of engine.particles) {
+        p.x += p.speedX * deltaTime;
+        p.y += p.speedY * deltaTime;
+
+        if (p.y < -8) {
+            p.y = logicalHeight + 8;
+            p.x = Math.random() * logicalWidth;
+        }
+        if (p.x < -8) {
+            p.x = logicalWidth + 8;
+        } else if (p.x > logicalWidth + 8) {
+            p.x = -8;
+        }
+    }
+}
+
+/**
+ * Spawns and ages small electrical sparks at conduit junctions.
+ * @param {number} deltaTime
+ */
+function updateSparks(deltaTime) {
+    engine.sparkTimer -= deltaTime;
+
+    if (engine.sparkTimer <= 0 && engine.sparks.length < 6) {
+        const node = SPARK_JUNCTIONS[Math.floor(Math.random() * SPARK_JUNCTIONS.length)];
+        const angle = Math.random() * Math.PI * 2;
+        const length = 10 + Math.random() * 14;
+
+        engine.sparks.push({
+            x: node.x,
+            y: node.y,
+            midX: node.x + Math.cos(angle + 0.35) * (length * 0.5),
+            midY: node.y + Math.sin(angle + 0.35) * (length * 0.5),
+            endX: node.x + Math.cos(angle) * length,
+            endY: node.y + Math.sin(angle) * length,
+            life: 0.16 + Math.random() * 0.16,
+            maxLife: 0.32
+        });
+
+        engine.sparkTimer = 0.25 + Math.random() * 0.4;
+    }
+
+    for (let i = engine.sparks.length - 1; i >= 0; i--) {
+        engine.sparks[i].life -= deltaTime;
+        if (engine.sparks[i].life <= 0) {
+            engine.sparks.splice(i, 1);
+        }
+    }
+}
+
+/**
+ * Clears the canvas and renders the full futuristic electrical substation scene.
+ */
+function render() {
+    const { ctx, viewportWidth, viewportHeight, dpr } = engine;
+    if (!ctx) {
+        return;
+    }
+
+    // Clear the entire canvas in device-pixel coordinates
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, viewportWidth, viewportHeight);
+
+    // Fill outer viewport with deep navy/black so any window ratio stays seamless
+    drawViewportBackdrop(ctx, viewportWidth, viewportHeight);
+
+    // Render aspect-ratio-preserved 16:9 underground substation environment
+    ctx.save();
+    ctx.translate(engine.offsetX, engine.offsetY);
+    ctx.scale(engine.scale, engine.scale);
+    ctx.globalAlpha = engine.fadeAlpha;
+
+    // Keep pause and menu layouts steady even if gameplay was interrupted by a hit.
+    if (uiState.screen === "GAME" && !gameState.gamePaused && healthState.screenShakeTimer > 0) {
+        const intensity = (healthState.screenShakeTimer / 0.28) * 5;
+        const shakeX = (Math.random() - 0.5) * 2 * intensity;
+        const shakeY = (Math.random() - 0.5) * 2 * intensity;
+        ctx.translate(shakeX, shakeY);
+    } else if (uiState.screen === "GAME" && !gameState.gamePaused && settingsState.screenShake && ((gameState.currentLevel === 4 && level4State.surgeAlertActive) || (gameState.currentLevel === 5 && level5State.surgeAlertActive))) {
+        const alertRadius = gameState.currentLevel === 4 ? LEVEL4_CONFIG.surgeAlertRadius : LEVEL5_CONFIG.surgeAlertRadius;
+        const nearestDistance = gameState.currentLevel === 4 ? level4State.nearestSurgeDist : level5State.nearestSurgeDist;
+        const intensity = (1 - nearestDistance / alertRadius) * 1.4;
+        ctx.translate((Math.random() - 0.5) * intensity, (Math.random() - 0.5) * intensity);
+    }
+
+    // 1. Background
+    drawBackground(ctx);
+    // 2. Substation environment
+    drawIndustrialPanels(ctx);
+    drawConduits(ctx);
+    // 3. Grid and territory
+    drawGrid(ctx);
+    if (uiState.screen === "GAME") {
+        drawCenteredTitle(ctx);
+        drawPolygonPreview(ctx);
+    }
+    // 4. Spotlight, Level 2/3 hazard & visibility details, electrical surges, and lighting effects
+    drawSpotlight(ctx);
+    drawLevel2(ctx);
+    drawLevel3(ctx);
+    drawLevel4(ctx);
+    drawLevel5(ctx);
+    drawPlasmaReactor(ctx);
+    drawSurges(ctx);
+    if (settingsState.visualEffects) drawLightingEffects(ctx);
+    // 5. Darkness and restricted visibility mask
+    drawDarknessOverlay(ctx);
+    // 6. Player and personal visibility aura
+    drawPlayerVisibilityAura(ctx);
+    drawPlayer(ctx);
+    // 7. Active gameplay effects (tracing trail, capture wave, damage sparks, ambient particles)
+    drawTracePath(ctx);
+    drawTraceEffects(ctx);
+    drawTerritoryCaptureEffects(ctx);
+    if (settingsState.visualEffects) {
+        drawDamageEffects(ctx);
+        drawParticles(ctx);
+    }
+    // 8. HUD and interface above the darkness overlay
+    if (uiState.screen === "GAME") {
+        drawPlayerHUD(ctx);
+        updateLivesHUD(ctx);
+        updateLevel2HUD(ctx);
+        updateLevel3HUD(ctx);
+        updateLevel4HUD(ctx);
+        updateLevel5HUD(ctx);
+        drawTutorialInstructions(ctx);
+        updateTerritoryHUD(ctx);
+        showLevelIntroduction(ctx);
+        showLevel2Introduction(ctx);
+        showLevel3Introduction(ctx);
+        showLevel4Introduction(ctx);
+        showLevel5Introduction(ctx);
+        drawAchievementToast(ctx);
+    }
+    drawInterfaceScreen(ctx);
+
+    ctx.restore();
+}
+
+/**
+ * Fills the full browser viewport behind the logical 16:9 playfield.
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} width
+ * @param {number} height
+ */
+function drawViewportBackdrop(ctx, width, height) {
+    const bg = ctx.createRadialGradient(
+        width / 2,
+        height / 2,
+        Math.min(width, height) * 0.05,
+        width / 2,
+        height / 2,
+        Math.max(width, height) * 0.78
+    );
+    bg.addColorStop(0, "#08162c");
+    bg.addColorStop(0.55, "#040a17");
+    bg.addColorStop(1, "#010308");
+
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+}
+
+/**
+ * Draws the underground substation chamber floor, metallic floor sections,
+ * recessed relay trench, and delegates bulkhead walls to drawSubstationWalls().
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawBackground(ctx = engine.ctx) {
+    const { logicalWidth: w, logicalHeight: h } = GAME_CONFIG;
+
+    // Substation chamber floor gradient (blends smoothly at outer edges for non-16:9 screens)
+    const floorGrad = ctx.createRadialGradient(w / 2, h / 2, 40, w / 2, h / 2, w * 0.62);
+    floorGrad.addColorStop(0, "rgba(11, 29, 58, 0.92)");
+    floorGrad.addColorStop(0.6, "rgba(6, 16, 34, 0.72)");
+    floorGrad.addColorStop(1, "rgba(2, 6, 15, 0)");
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Metallic floor sections & plating seams across the substation wings
+    ctx.save();
+    ctx.fillStyle = "rgba(10, 21, 41, 0.45)";
+    ctx.fillRect(54, 62, 286, 598);
+    ctx.fillRect(940, 62, 286, 598);
+
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.055)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 0; x <= w; x += 64) {
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+    }
+    for (let y = 0; y <= h; y += 64) {
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+    }
+    ctx.stroke();
+
+    // Recessed relay trench channel framing the central 20x20 square grid
+    const trenchPad = 24;
+    const tx = GRID_LAYOUT.x - trenchPad;
+    const ty = GRID_LAYOUT.y - trenchPad;
+    const tSize = GRID_LAYOUT.size + trenchPad * 2;
