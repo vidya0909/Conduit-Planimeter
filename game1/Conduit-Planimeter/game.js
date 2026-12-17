@@ -4068,3 +4068,410 @@ function drawLevelSelect(ctx) {
 
 function drawHowToPlay(ctx) {
     drawInterfaceBackdrop(ctx);
+    drawMenuTitle(ctx, "HOW TO PLAY", "TRACE A SAFE LOOP TO CLAIM THE GRID");
+    drawMetallicPanel(ctx, 300, 204, 680, 350, "rgba(4, 17, 36, 0.88)", "#155e75");
+    const instructions = [
+        ["MOVE", "Use Arrow Keys or WASD to move one cell at a time."],
+        ["TRACE", "Press SPACE on a safe boundary, then move to draw a loop."],
+        ["CAPTURE", "Close the loop at safe territory to claim enclosed empty cells."],
+        ["SURVIVE", "Avoid electrical surges and level hazards; obstacles block movement."],
+        ["PROGRESS", "Capture the target percentage. New territory scores points only once."]
+    ];
+    ctx.save();
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    instructions.forEach(([title, text], index) => {
+        const y = 247 + index * 57;
+        ctx.font = '700 12px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.fillStyle = "#67e8f9";
+        ctx.fillText(title, 332, y);
+        ctx.font = '500 11px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.fillStyle = "#dbeafe";
+        ctx.fillText(text, 430, y);
+    });
+    ctx.restore();
+    drawGameButton(ctx, "back", "BACK TO MAIN MENU", { x: 500, y: 588, w: 280, h: 44 }, { secondary: true });
+}
+
+function drawCredits(ctx) {
+    drawInterfaceBackdrop(ctx);
+    drawMenuTitle(ctx, "CREDITS", "A GRID-CAPTURE GAME BUILT FOR CONDUIT CONTROL");
+    drawMetallicPanel(ctx, 360, 232, 560, 260, "rgba(4, 17, 36, 0.88)", "#155e75");
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = '700 17px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#e0f2fe";
+    ctx.fillText("CONDUIT PLANIMETER", 640, 286);
+    ctx.font = '500 12px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#a5f3fc";
+    ctx.fillText("Original canvas game and synthesized Web Audio soundtrack", 640, 326);
+    ctx.fillText("No third-party audio or paid services required.", 640, 352);
+    ctx.fillStyle = "#64748b";
+    ctx.fillText("Five sectors â€¢ Procedural plasma effects â€¢ Local browser saves", 640, 408);
+    ctx.restore();
+    drawGameButton(ctx, "back", "BACK TO MAIN MENU", { x: 500, y: 558, w: 280, h: 44 }, { secondary: true });
+}
+
+function drawSlider(ctx, id, label, value, y) {
+    const x = 520;
+    const w = 330;
+    uiState.sliders[id] = { x, y: y - 10, w, h: 22 };
+    ctx.save();
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    ctx.font = '600 12px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillText(label, 300, y);
+    ctx.fillStyle = "rgba(15, 35, 68, 0.95)";
+    ctx.fillRect(x, y - 4, w, 8);
+    ctx.fillStyle = "#22d3ee";
+    ctx.fillRect(x, y - 4, w * value, 8);
+    ctx.strokeStyle = "#67e8f9";
+    ctx.beginPath();
+    ctx.arc(x + w * value, y, 8, 0, Math.PI * 2);
+    ctx.fillStyle = "#cffafe";
+    ctx.fill();
+    ctx.stroke();
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#7dd3fc";
+    ctx.fillText(`${Math.round(value * 100)}%`, 900, y);
+    ctx.restore();
+}
+
+function drawToggleRow(ctx, id, label, enabled, y) {
+    ctx.save();
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.font = '600 12px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillText(label, 300, y + 19);
+    ctx.restore();
+    drawGameButton(ctx, id, enabled ? "ON" : "OFF", { x: 820, y, w: 100, h: 38 }, { secondary: !enabled });
+}
+
+function drawSettingsMenu(ctx) {
+    drawInterfaceBackdrop(ctx);
+    drawMenuTitle(ctx, "SETTINGS", "ADJUST YOUR CONTROL ROOM");
+    drawMetallicPanel(ctx, 240, 178, 800, 390, "rgba(4, 17, 36, 0.92)", "#155e75");
+    uiState.sliders = {};
+    drawSlider(ctx, "masterVolume", "MASTER VOLUME", settingsState.masterVolume, 220);
+    drawSlider(ctx, "musicVolume", "MUSIC VOLUME", settingsState.musicVolume, 264);
+    drawSlider(ctx, "sfxVolume", "SOUND EFFECTS", settingsState.sfxVolume, 308);
+    drawToggleRow(ctx, "mute", "MUTE AUDIO", settingsState.muted, 340);
+    drawToggleRow(ctx, "tutorialHints", "TUTORIAL HINTS", settingsState.tutorialHints, 384);
+    drawToggleRow(ctx, "screenShake", "SCREEN SHAKE", settingsState.screenShake, 428);
+    drawToggleRow(ctx, "visualEffects", "VISUAL EFFECTS", settingsState.visualEffects, 472);
+    drawToggleRow(ctx, "fullscreen", "FULLSCREEN", Boolean(document.fullscreenElement), 516);
+    drawGameButton(ctx, "resetProgress", "RESET ALL PROGRESS", { x: 300, y: 580, w: 250, h: 40 }, { secondary: true });
+    drawGameButton(ctx, "back", "BACK", { x: 690, y: 580, w: 230, h: 40 }, { secondary: true });
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.font = '500 9px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#64748b";
+    ctx.fillText("Changes save automatically. Fullscreen requires browser permission.", 640, 635);
+    ctx.restore();
+}
+
+function drawPauseMenu(ctx) {
+    drawInterfaceBackdrop(ctx);
+    drawMenuTitle(ctx, "SYSTEM PAUSED", `LEVEL ${String(gameState.currentLevel).padStart(2, "0")}  â€¢  PROGRESS PRESERVED`);
+    drawMetallicPanel(ctx, 425, 218, 430, 360, "rgba(4, 17, 36, 0.96)", "#155e75");
+    const entries = [
+        ["resume", "RESUME"],
+        ["restart", "RESTART LEVEL"],
+        ["settings", "SETTINGS"],
+        ["mainMenu", "MAIN MENU"]
+    ];
+    entries.forEach(([id, label], index) => {
+        drawGameButton(ctx, id, label, { x: 515, y: 266 + index * 66, w: 250, h: 46 }, { secondary: index === 3 });
+    });
+}
+
+function drawResetConfirmation(ctx) {
+    drawInterfaceBackdrop(ctx);
+    drawMenuTitle(ctx, "RESET PROGRESS?", "THIS CANNOT BE UNDONE");
+    drawMetallicPanel(ctx, 360, 240, 560, 250, "rgba(4, 17, 36, 0.96)", "#f97316");
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = '500 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillText("Completed sectors, best scores, and achievements will be cleared.", 640, 320);
+    ctx.fillText("Your audio and display preferences will be kept.", 640, 350);
+    ctx.restore();
+    drawGameButton(ctx, "confirmReset", "RESET PROGRESS", { x: 420, y: 408, w: 200, h: 42 });
+    drawGameButton(ctx, "cancelReset", "CANCEL", { x: 660, y: 408, w: 200, h: 42 }, { secondary: true });
+}
+
+function drawInterfaceScreen(ctx) {
+    if (uiState.screen === "GAME") return;
+    uiState.buttons = {};
+    uiState.sliders = {};
+    if (uiState.screen === "MAIN_MENU") drawMainMenu(ctx);
+    else if (uiState.screen === "LEVEL_SELECT") drawLevelSelect(ctx);
+    else if (uiState.screen === "HOW_TO_PLAY") drawHowToPlay(ctx);
+    else if (uiState.screen === "SETTINGS") drawSettingsMenu(ctx);
+    else if (uiState.screen === "CREDITS") drawCredits(ctx);
+    else if (uiState.screen === "PAUSE") drawPauseMenu(ctx);
+    else if (uiState.screen === "RESET_CONFIRM") drawResetConfirmation(ctx);
+    if (!uiState.buttons[uiState.focusedButton] || !uiState.buttons[uiState.focusedButton].enabled) {
+        uiState.focusedButton = "";
+    }
+    drawAchievementToast(ctx);
+}
+
+function setSettingSlider(name, value) {
+    settingsState[name] = clampSetting(value, settingsState[name]);
+    updateAudioVolumes();
+    saveGameProgress();
+}
+
+function activateInterfaceButton(id) {
+    if (/^level[1-5]$/.test(id)) {
+        startSelectedLevel(Number(id.slice(5)));
+        return;
+    }
+    switch (id) {
+        case "playGame":
+            startSelectedLevel(getNextUncompletedLevel());
+            break;
+        case "levelSelect":
+            uiState.screen = "LEVEL_SELECT";
+            break;
+        case "howToPlay":
+            uiState.screen = "HOW_TO_PLAY";
+            break;
+        case "settings":
+            openSettings(uiState.screen);
+            break;
+        case "credits":
+            uiState.screen = "CREDITS";
+            break;
+        case "back":
+            if (uiState.screen === "SETTINGS") returnFromSettings();
+            else uiState.screen = "MAIN_MENU";
+            break;
+        case "resume":
+            resumeGame();
+            break;
+        case "restart":
+            restartCurrentLevel();
+            uiState.screen = "GAME";
+            break;
+        case "mainMenu":
+            goToMainMenu();
+            break;
+        case "mute":
+            toggleSound();
+            break;
+        case "tutorialHints":
+            settingsState.tutorialHints = !settingsState.tutorialHints;
+            saveGameProgress();
+            break;
+        case "screenShake":
+            settingsState.screenShake = !settingsState.screenShake;
+            saveGameProgress();
+            break;
+        case "visualEffects":
+            settingsState.visualEffects = !settingsState.visualEffects;
+            saveGameProgress();
+            break;
+        case "fullscreen":
+            toggleFullscreen();
+            break;
+        case "resetProgress":
+            uiState.screen = "RESET_CONFIRM";
+            break;
+        case "confirmReset":
+            resetSavedProgress();
+            uiState.screen = "SETTINGS";
+            break;
+        case "cancelReset":
+            uiState.screen = "SETTINGS";
+            break;
+        default:
+            break;
+    }
+}
+
+function handleInterfaceClick(event) {
+    const rect = engine.canvas.getBoundingClientRect();
+    const x = (event.clientX - rect.left - engine.offsetX) / engine.scale;
+    const y = (event.clientY - rect.top - engine.offsetY) / engine.scale;
+    for (const [name, bounds] of Object.entries(uiState.sliders)) {
+        if (x >= bounds.x && x <= bounds.x + bounds.w && y >= bounds.y && y <= bounds.y + bounds.h) {
+            setSettingSlider(name, (x - bounds.x) / bounds.w);
+            playSoundEffect("ui");
+            return;
+        }
+    }
+    for (const [id, bounds] of Object.entries(uiState.buttons)) {
+        if (bounds.enabled && x >= bounds.x && x <= bounds.x + bounds.w && y >= bounds.y && y <= bounds.y + bounds.h) {
+            playSoundEffect("ui");
+            activateInterfaceButton(id);
+            return;
+        }
+    }
+}
+
+function handleInterfaceMove(event) {
+    if (!engine.canvas || engine.scale <= 0) return;
+    const rect = engine.canvas.getBoundingClientRect();
+    const x = (event.clientX - rect.left - engine.offsetX) / engine.scale;
+    const y = (event.clientY - rect.top - engine.offsetY) / engine.scale;
+    uiState.hoveredButton = "";
+    for (const [id, bounds] of Object.entries(uiState.buttons)) {
+        if (bounds.enabled && x >= bounds.x && x <= bounds.x + bounds.w && y >= bounds.y && y <= bounds.y + bounds.h) {
+            uiState.hoveredButton = id;
+            break;
+        }
+    }
+    for (const bounds of Object.values(uiState.sliders)) {
+        if (x >= bounds.x && x <= bounds.x + bounds.w && y >= bounds.y && y <= bounds.y + bounds.h) {
+            uiState.hoveredButton = "slider";
+            break;
+        }
+    }
+    engine.canvas.style.cursor = uiState.hoveredButton ? "pointer" : "default";
+}
+
+/**
+ * Checks whether a trace path contains the given grid cell.
+ * @param {number} row
+ * @param {number} col
+ * @returns {boolean}
+ */
+function isCellInTracePath(row, col) {
+    for (const pt of traceState.path) {
+        if (pt.row === row && pt.col === col) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Sets a short tracing feedback banner for HUD display.
+ * @param {string} message
+ * @param {"INFO"|"SUCCESS"|"ERROR"} [type="INFO"]
+ * @param {number} [duration=2.0]
+ */
+function setTraceFeedback(message, type = "INFO", duration = 2.0) {
+    traceState.feedbackMessage = message;
+    traceState.feedbackType = type;
+    traceState.feedbackTimer = duration;
+}
+
+/**
+ * Starts plasma boundary tracing from the player's current safe cell.
+ * Triggered by SPACE key.
+ * @returns {boolean} True if tracing started, false if invalid.
+ */
+function startTracing() {
+    if (!canAcceptGameplayInput() || player.isMoving || traceState.isTracing) {
+        return false;
+    }
+
+    const row = player.playerRow;
+    const col = player.playerCol;
+    const cell = grid[row] && grid[row][col];
+
+    // Validate starting position (must be inside grid and not WALL/HAZARD)
+    if (!cell || cell.type === CELL_TYPES.WALL || cell.type === CELL_TYPES.HAZARD) {
+        setTraceFeedback("INVALID START POSITION", "ERROR", 1.8);
+        player.blockedTimer = 0.24;
+        return false;
+    }
+
+    resetTracePath();
+    traceState.isTracing = true;
+    player.mode = "TRACING";
+
+    const centerX = cell.x + cell.width / 2;
+    const centerY = cell.y + cell.height / 2;
+
+    traceState.safeOrigin = { row, col };
+    traceState.startPoint = { row, col, x: centerX, y: centerY };
+    traceState.closingPoint = null;
+    traceState.closingTimer = 0;
+    traceState.failedPath = [];
+    traceState.failureTimer = 0;
+
+    addTracePoint(row, col);
+    setTraceFeedback("TRACING ACTIVE â€” FORM CLOSED LOOP", "INFO", 2.2);
+    playSoundEffect("trace");
+    return true;
+}
+
+/**
+ * Appends a validated grid cell to the ordered trace path,
+ * preventing duplicate consecutive cells and spawning trail particles.
+ * @param {number} row
+ * @param {number} col
+ * @returns {boolean}
+ */
+function addTracePoint(row, col) {
+    const cell = grid[row] && grid[row][col];
+    if (!cell) {
+        return false;
+    }
+
+    const lastPoint = traceState.path[traceState.path.length - 1];
+    if (lastPoint && lastPoint.row === row && lastPoint.col === col) {
+        return false;
+    }
+
+    const px = cell.x + cell.width / 2;
+    const py = cell.y + cell.height / 2;
+
+    traceState.path.push({ row, col, x: px, y: py });
+
+    // Spawn a subtle plasma particle along the new trace segment
+    if (traceState.trailParticles.length < 36) {
+        traceState.trailParticles.push({
+            x: px,
+            y: py,
+            vx: (Math.random() - 0.5) * 18,
+            vy: (Math.random() - 0.5) * 18,
+            life: 0.55,
+            maxLife: 0.55,
+            size: 1.5 + Math.random() * 1.4
+        });
+    }
+
+    return true;
+}
+
+/**
+ * Checks whether moving onto (nextRow, nextCol) closes the active trace loop
+ * by returning to the starting cell (or an existing CAPTURED boundary cell).
+ * @param {number} nextRow
+ * @param {number} nextCol
+ * @returns {boolean}
+ */
+function checkTraceClosure(nextRow, nextCol) {
+    if (!traceState.isTracing || !traceState.startPoint) {
+        return false;
+    }
+
+    if (nextRow === traceState.startPoint.row && nextCol === traceState.startPoint.col) {
+        return true;
+    }
+
+    const cell = grid[nextRow] && grid[nextRow][nextCol];
+    if (cell && (cell.isCaptured || cell.type === CELL_TYPES.CAPTURED) && traceState.path.length >= traceState.minLoopLength) {
+        return true;
+    }
+
+    return false;
+}
+
+/**
+ * Validates the next tracing move: enforces cardinal adjacency, bounds,
+ * prevents self-intersections, and ensures closed loops have enough cells.
+ * @param {number} nextRow
+ * @param {number} nextCol
+ * @returns {{ valid: boolean, isClosing: boolean, reason: string }}
+ */
+function validateTracePath(nextRow, nextCol) {
