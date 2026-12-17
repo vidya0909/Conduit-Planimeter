@@ -7324,3 +7324,410 @@ function resetVisibility() {
         for (let c = 0; c < grid[r].length; c++) {
             grid[r][c].isDiscovered = false;
             grid[r][c].isCurrentlyVisible = true;
+            grid[r][c].visibilityState = VISIBILITY_STATES.VISIBLE;
+        }
+    }
+
+    setVisibilityForLevel(gameState.currentLevel);
+    visibilityState.intensity = visibilityState.darknessEnabled ? 1 : 0;
+    updateVisibleCells();
+    updateDiscoveredCells();
+}
+
+/**
+ * Updates per-cell visibility state (VISIBLE, DIMMED, HIDDEN) based on
+ * spotlight illumination and player's personal visibility radius.
+ */
+function updateVisibleCells() {
+    if (grid.length !== GRID_LAYOUT.rows) {
+        return;
+    }
+
+    const fullVis = !visibilityState.darknessEnabled;
+    const px = player.playerX;
+    const py = player.playerY;
+    const pRadius = visibilityState.personalRadius;
+
+    for (let r = 0; r < GRID_LAYOUT.rows; r++) {
+        for (let c = 0; c < GRID_LAYOUT.cols; c++) {
+            const cell = grid[r][c];
+            if (fullVis) {
+                cell.isCurrentlyVisible = true;
+                cell.visibilityState = VISIBILITY_STATES.VISIBLE;
+                continue;
+            }
+
+            const cx = cell.x + cell.width / 2;
+            const cy = cell.y + cell.height / 2;
+            const inSpotlight = isPointInsideSpotlight(cx, cy);
+            const inPlayerAura = Math.hypot(cx - px, cy - py) <= pRadius;
+
+            if (inSpotlight || inPlayerAura) {
+                cell.isCurrentlyVisible = true;
+                cell.visibilityState = VISIBILITY_STATES.VISIBLE;
+            } else if (cell.isDiscovered) {
+                cell.isCurrentlyVisible = false;
+                cell.visibilityState = VISIBILITY_STATES.DIMMED;
+            } else {
+                cell.isCurrentlyVisible = false;
+                cell.visibilityState = VISIBILITY_STATES.HIDDEN;
+            }
+        }
+    }
+}
+
+/**
+ * Permanently records currently visible cells as discovered for the active level.
+ */
+function updateDiscoveredCells() {
+    if (!visibilityState.darknessEnabled || grid.length !== GRID_LAYOUT.rows) {
+        return;
+    }
+
+    for (let r = 0; r < GRID_LAYOUT.rows; r++) {
+        for (let c = 0; c < GRID_LAYOUT.cols; c++) {
+            if (grid[r][c].isCurrentlyVisible) {
+                grid[r][c].isDiscovered = true;
+            }
+        }
+    }
+}
+
+/**
+ * Returns whether the given grid cell is currently illuminated.
+ * @param {number} row
+ * @param {number} col
+ * @returns {boolean}
+ */
+function isCellVisible(row, col) {
+    if (!grid[row] || !grid[row][col]) {
+        return false;
+    }
+    if (!visibilityState.darknessEnabled) {
+        return true;
+    }
+    return grid[row][col].visibilityState === VISIBILITY_STATES.VISIBLE;
+}
+
+/**
+ * Returns whether the given grid cell has been discovered by the spotlight or player aura.
+ * @param {number} row
+ * @param {number} col
+ * @returns {boolean}
+ */
+function isCellDiscovered(row, col) {
+    if (!grid[row] || !grid[row][col]) {
+        return false;
+    }
+    if (!visibilityState.darknessEnabled) {
+        return true;
+    }
+    return grid[row][col].isDiscovered;
+}
+
+/**
+ * Updates smooth darkness fade transitions and refreshes grid cell visibility.
+ * @param {number} deltaTime
+ */
+function updateVisibility(deltaTime) {
+    const targetIntensity = visibilityState.darknessEnabled ? 1 : 0;
+    if (visibilityState.intensity !== targetIntensity) {
+        const dir = targetIntensity > visibilityState.intensity ? 1 : -1;
+        visibilityState.intensity = Math.max(
+            0,
+            Math.min(1, visibilityState.intensity + dir * deltaTime * 3.0)
+        );
+    }
+
+    updateVisibleCells();
+    updateDiscoveredCells();
+}
+
+/**
+ * Builds and renders the smooth fog-of-war darkness mask on the offscreen canvas,
+ * punching soft feathered openings for the spotlight cone, personal player aura,
+ * and faint visibility over previously discovered (DIMMED) grid cells.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawFogOfWar(ctx = engine.ctx) {
+    const { fogCanvas, fogCtx, darknessAlpha, intensity, personalRadius, dimmedRevealAlpha } = visibilityState;
+    if (!fogCanvas || !fogCtx || intensity <= 0.01) {
+        return;
+    }
+
+    const w = GAME_CONFIG.logicalWidth;
+    const h = GAME_CONFIG.logicalHeight;
+    const effectiveDarkness = darknessAlpha * intensity;
+
+    fogCtx.save();
+    fogCtx.globalCompositeOperation = "source-over";
+    fogCtx.clearRect(0, 0, w, h);
+
+    // 1. Deep navy-black environmental darkness base
+    fogCtx.fillStyle = `rgba(2, 5, 14, ${effectiveDarkness})`;
+    fogCtx.fillRect(0, 0, w, h);
+
+    // 2. Cut out visible & discovered areas smoothly using destination-out
+    fogCtx.globalCompositeOperation = "destination-out";
+
+    // 2a. Faintly reveal previously discovered (DIMMED) cells uniformly without circle-overlap scalloping
+    if (dimmedRevealAlpha > 0 && grid.length === GRID_LAYOUT.rows) {
+        fogCtx.fillStyle = `rgba(0, 0, 0, ${dimmedRevealAlpha * intensity})`;
+        fogCtx.beginPath();
+        for (let r = 0; r < GRID_LAYOUT.rows; r++) {
+            for (let c = 0; c < GRID_LAYOUT.cols; c++) {
+                const cell = grid[r][c];
+                if (cell.visibilityState === VISIBILITY_STATES.DIMMED) {
+                    fogCtx.rect(cell.x, cell.y, cell.width, cell.height);
+                }
+            }
+        }
+        fogCtx.fill();
+    }
+
+    // 2b. Cut out personal player visibility halo (soft radial falloff)
+    const pGrad = fogCtx.createRadialGradient(
+        player.playerX,
+        player.playerY,
+        personalRadius * 0.22,
+        player.playerX,
+        player.playerY,
+        personalRadius * 1.25
+    );
+    pGrad.addColorStop(0, `rgba(0, 0, 0, ${0.96 * intensity})`);
+    pGrad.addColorStop(0.55, `rgba(0, 0, 0, ${0.65 * intensity})`);
+    pGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+
+    fogCtx.fillStyle = pGrad;
+    fogCtx.beginPath();
+    fogCtx.arc(player.playerX, player.playerY, personalRadius * 1.25, 0, Math.PI * 2);
+    fogCtx.fill();
+
+    // 2c. Cut out rotating spotlight cone beam with soft radial + angular transition
+    if (spotlight.spotlightEnabled && spotlight.intensity > 0.01) {
+        const sx = spotlight.spotlightPositionX;
+        const sy = spotlight.spotlightPositionY;
+        const angle = spotlight.spotlightAngle;
+        const radius = spotlight.spotlightRadius;
+        const halfCone = spotlight.spotlightConeWidth / 2;
+        const featherAngle = halfCone * 1.22;
+
+        // Soft outer angular feather cone
+        const outerGrad = fogCtx.createRadialGradient(sx, sy, 6, sx, sy, radius);
+        outerGrad.addColorStop(0, `rgba(0, 0, 0, ${0.95 * spotlight.intensity})`);
+        outerGrad.addColorStop(0.6, `rgba(0, 0, 0, ${0.65 * spotlight.intensity})`);
+        outerGrad.addColorStop(0.9, `rgba(0, 0, 0, ${0.25 * spotlight.intensity})`);
+        outerGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+
+        fogCtx.fillStyle = outerGrad;
+        fogCtx.beginPath();
+        fogCtx.moveTo(sx, sy);
+        fogCtx.arc(sx, sy, radius, angle - featherAngle, angle + featherAngle);
+        fogCtx.closePath();
+        fogCtx.fill();
+
+        // Crisp full-clarity inner cone
+        const innerGrad = fogCtx.createRadialGradient(sx, sy, 8, sx, sy, radius * 0.94);
+        innerGrad.addColorStop(0, `rgba(0, 0, 0, ${1.0 * spotlight.intensity})`);
+        innerGrad.addColorStop(0.72, `rgba(0, 0, 0, ${0.95 * spotlight.intensity})`);
+        innerGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+
+        fogCtx.fillStyle = innerGrad;
+        fogCtx.beginPath();
+        fogCtx.moveTo(sx, sy);
+        fogCtx.arc(sx, sy, radius * 0.94, angle - halfCone * 0.88, angle + halfCone * 0.88);
+        fogCtx.closePath();
+        fogCtx.fill();
+    }
+
+    fogCtx.restore();
+
+    // Composite darkness & fog mask onto the main canvas
+    ctx.drawImage(fogCanvas, 0, 0);
+}
+
+/**
+ * Applies the darkness and restricted visibility mask when enabled for the level.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawDarknessOverlay(ctx = engine.ctx) {
+    if (!visibilityState.darknessEnabled && visibilityState.intensity <= 0.01) {
+        return;
+    }
+
+    drawFogOfWar(ctx);
+}
+
+/**
+ * Draws a glowing personal visibility aura and subtle cyan outline around the player
+ * above the darkness overlay so the player never becomes invisible.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawPlayerVisibilityAura(ctx = engine.ctx) {
+    const px = player.playerX;
+    const py = player.playerY;
+    const pulse = 0.5 + 0.5 * Math.sin(player.pulsePhase);
+    const radius = visibilityState.darknessEnabled
+        ? visibilityState.personalRadius * 0.85
+        : 24;
+
+    ctx.save();
+
+    // Soft glowing cyan personal aura
+    const auraGrad = ctx.createRadialGradient(px, py, 4, px, py, radius);
+    auraGrad.addColorStop(0, visibilityState.darknessEnabled ? "rgba(34, 211, 238, 0.24)" : "rgba(34, 211, 238, 0.14)");
+    auraGrad.addColorStop(0.55, "rgba(56, 189, 248, 0.08)");
+    auraGrad.addColorStop(1, "rgba(6, 18, 42, 0)");
+
+    ctx.fillStyle = auraGrad;
+    ctx.beginPath();
+    ctx.arc(px, py, radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle cyan outline ring keeping player position unmistakable in darkness
+    ctx.strokeStyle = visibilityState.darknessEnabled
+        ? `rgba(103, 232, 249, ${0.55 + pulse * 0.25})`
+        : "rgba(56, 189, 248, 0.32)";
+    ctx.lineWidth = visibilityState.darknessEnabled ? 1.5 : 1;
+    ctx.beginPath();
+    ctx.arc(px, py, 14 + pulse * 1.5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.restore();
+}
+
+/**
+ * Initializes spotlight position, beam particles, and level configuration.
+ */
+function initializeSpotlight() {
+    spotlight.spotlightPositionX = GRID_LAYOUT.x + GRID_LAYOUT.size / 2;
+    spotlight.spotlightPositionY = GRID_LAYOUT.y + GRID_LAYOUT.size / 2;
+    spotlight.spotlightAngle = 0;
+    spotlight.pulsePhase = 0;
+
+    spotlight.beamParticles = [];
+    for (let i = 0; i < 18; i++) {
+        spotlight.beamParticles.push({
+            distFactor: 0.14 + Math.random() * 0.78,
+            angleRatio: (Math.random() - 0.5) * 0.85,
+            speed: 0.12 + Math.random() * 0.18,
+            size: 1.0 + Math.random() * 1.5,
+            phase: Math.random() * Math.PI * 2
+        });
+    }
+
+    setSpotlightForLevel(gameState.currentLevel);
+    spotlight.intensity = spotlight.spotlightEnabled ? 1 : 0;
+}
+
+/**
+ * Applies configurable spotlight speed, direction, radius, and cone width for a level.
+ * @param {number} level
+ */
+function setSpotlightForLevel(level) {
+    const config = SPOTLIGHT_LEVEL_CONFIG[level] || SPOTLIGHT_LEVEL_CONFIG[5];
+    spotlight.spotlightEnabled = config.enabled;
+    spotlight.spotlightRotationSpeed = config.speed;
+    spotlight.spotlightDirection = config.direction;
+    spotlight.spotlightRadius = config.radius;
+    spotlight.spotlightConeWidth = config.coneWidth;
+}
+
+/**
+ * Resets spotlight rotation and reapplies current level settings.
+ */
+function resetSpotlight() {
+    spotlight.spotlightAngle = 0;
+    spotlight.pulsePhase = 0;
+    setSpotlightForLevel(gameState.currentLevel);
+    spotlight.intensity = spotlight.spotlightEnabled ? 1 : 0;
+}
+
+/**
+ * Returns the current normalized spotlight angle in radians [0, 2Ï€).
+ * @returns {number}
+ */
+function getSpotlightAngle() {
+    const twoPi = Math.PI * 2;
+    return ((spotlight.spotlightAngle % twoPi) + twoPi) % twoPi;
+}
+
+/**
+ * Checks whether a point (x, y) in logical coordinates lies inside the spotlight cone.
+ * Used for Phase 12 visibility mechanics without altering grid or territory data.
+ * @param {number} x
+ * @param {number} y
+ * @returns {boolean}
+ */
+function isPointInsideSpotlight(x, y) {
+    if (!spotlight.spotlightEnabled) {
+        return false;
+    }
+
+    const dx = x - spotlight.spotlightPositionX;
+    const dy = y - spotlight.spotlightPositionY;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist > spotlight.spotlightRadius) {
+        return false;
+    }
+
+    if (dist <= 12) {
+        return true;
+    }
+
+    const pointAngle = Math.atan2(dy, dx);
+    let diff = pointAngle - spotlight.spotlightAngle;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+
+    return Math.abs(diff) <= spotlight.spotlightConeWidth / 2;
+}
+
+/**
+ * Smoothly rotates the spotlight and animates beam pulse and internal particles.
+ * @param {number} deltaTime
+ */
+function updateSpotlight(deltaTime) {
+    const targetIntensity = spotlight.spotlightEnabled ? 1 : 0;
+    if (spotlight.intensity !== targetIntensity) {
+        const dir = targetIntensity > spotlight.intensity ? 1 : -1;
+        spotlight.intensity = Math.max(
+            0,
+            Math.min(1, spotlight.intensity + dir * deltaTime * 3.0)
+        );
+    }
+
+    if (!spotlight.spotlightEnabled && spotlight.intensity <= 0.01) {
+        return;
+    }
+
+    spotlight.pulsePhase += deltaTime * 3.0;
+
+    const twoPi = Math.PI * 2;
+    spotlight.spotlightAngle +=
+        spotlight.spotlightRotationSpeed * spotlight.spotlightDirection * deltaTime;
+    spotlight.spotlightAngle = ((spotlight.spotlightAngle % twoPi) + twoPi) % twoPi;
+
+    for (const p of spotlight.beamParticles) {
+        p.distFactor += p.speed * deltaTime;
+        if (p.distFactor > 0.96) {
+            p.distFactor = 0.12;
+            p.angleRatio = (Math.random() - 0.5) * 0.85;
+        }
+    }
+}
+
+/**
+ * Renders the rotating spotlight beam and futuristic circular emitter hub.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawSpotlight(ctx = engine.ctx) {
+    if (!spotlight.spotlightEnabled && spotlight.intensity <= 0.01) {
+        return;
+    }
+
+    drawSpotlightBeam(ctx);
+    drawSpotlightSource(ctx);
+}
+
