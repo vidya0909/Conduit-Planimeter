@@ -1219,3 +1219,410 @@ function startLevel2() {
 }
 
 /**
+ * Restarts Level 2 cleanly (restores 3 lives, resets player, score, territory,
+ * surges, active traces, and damage timers while preserving unlocked levels).
+ */
+function restartLevel2() {
+    clearInputState();
+    engine.selectedCell = null;
+    engine.invalidCell = null;
+    engine.invalidCellTimer = 0;
+
+    gameState.currentLevel = 2;
+    configureLevel2();
+    level2State.showIntro = false;
+    level2State.showComplete = false;
+    gameState.gameRunning = true;
+    gameState.gamePaused = false;
+    gameState.isGameOver = false;
+    gameState.isVictory = false;
+    player.status = "ACTIVE";
+
+    resizeGrid();
+    showStatusNotice("LEVEL 02 RESTARTED");
+}
+
+/**
+ * Updates Level 2 voltage proximity alert and animated electrical indicators.
+ * @param {number} deltaTime
+ */
+function updateLevel2(deltaTime) {
+    if (gameState.currentLevel !== 2 || level2State.showIntro) {
+        return;
+    }
+
+    level2State.voltagePulse += deltaTime * 4.5;
+
+    let minDist = Infinity;
+    for (const surge of surges) {
+        if (!surge.active) {
+            continue;
+        }
+        const d = Math.hypot(player.playerX - surge.x, player.playerY - surge.y);
+        if (d < minDist) {
+            minDist = d;
+        }
+    }
+
+    level2State.nearestSurgeDist = minDist;
+    level2State.surgeAlertActive = minDist <= LEVEL2_CONFIG.surgeAlertRadius;
+}
+
+/**
+ * Draws Level 2 glowing hazard patrol corridors, endpoint warning markers,
+ * wing voltage meters, and subtle nearby-surge danger screen glow.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawLevel2(ctx = engine.ctx) {
+    if (gameState.currentLevel !== 2) {
+        return;
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(level2State.voltagePulse);
+
+    ctx.save();
+
+    // 1. Glowing hazard path rails and endpoint warning beacons inside the grid
+    for (const surge of surges) {
+        if (surge.path.length < 2) {
+            continue;
+        }
+
+        ctx.strokeStyle = `rgba(59, 130, 246, ${0.18 + pulse * 0.1})`;
+        ctx.setLineDash([6, 8]);
+        ctx.lineDashOffset = -(engine.elapsedTime * 24);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(surge.path[0].x, surge.path[0].y);
+        for (let i = 1; i < surge.path.length; i++) {
+            ctx.lineTo(surge.path[i].x, surge.path[i].y);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Amber warning nodes at patrol endpoints
+        for (const wp of surge.path) {
+            ctx.fillStyle = `rgba(249, 115, 22, ${0.45 + pulse * 0.35})`;
+            ctx.beginPath();
+            ctx.arc(wp.x, wp.y, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    // 2. Animated voltage overload indicators on left & right substation wings
+    const gaugeXLeft = 72;
+    const gaugeXRight = 1094;
+    const gaugeY = 226;
+    const voltageRatio = level2State.surgeAlertActive ? 0.85 + pulse * 0.15 : 0.45 + pulse * 0.2;
+
+    for (const gx of [gaugeXLeft, gaugeXRight]) {
+        ctx.fillStyle = "rgba(8, 18, 38, 0.88)";
+        ctx.fillRect(gx, gaugeY, 114, 24);
+        ctx.strokeStyle = level2State.surgeAlertActive ? "rgba(249, 115, 22, 0.75)" : "rgba(56, 189, 248, 0.45)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(gx, gaugeY, 114, 24);
+
+        ctx.fillStyle = level2State.surgeAlertActive ? "rgba(249, 115, 22, 0.72)" : "rgba(34, 211, 238, 0.65)";
+        ctx.fillRect(gx + 6, gaugeY + 14, 102 * voltageRatio, 5);
+
+        ctx.font = '700 8.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = level2State.surgeAlertActive ? "#fdba74" : "#7dd3fc";
+        ctx.fillText(level2State.surgeAlertActive ? "SURGE PROXIMITY!" : "BUS VOLTAGE: HIGH", gx + 6, gaugeY + 8);
+    }
+
+    // 3. Subtle nearby-surge proximity warning glow around grid border
+    if (level2State.surgeAlertActive && !level2State.showIntro && !gameState.isGameOver) {
+        const alertAlpha = 0.14 + pulse * 0.14;
+        ctx.strokeStyle = `rgba(249, 115, 22, ${alertAlpha * 2.4})`;
+        ctx.lineWidth = 4;
+        ctx.strokeRect(GRID_LAYOUT.x - 2, GRID_LAYOUT.y - 2, GRID_LAYOUT.size + 4, GRID_LAYOUT.size + 4);
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Renders the Level 2 (Voltage Passage) introduction screen before gameplay starts.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function showLevel2Introduction(ctx = engine.ctx) {
+    if (!level2State.showIntro || gameState.currentLevel !== 2) {
+        return;
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(engine.elapsedTime * 3.0);
+    const cx = GAME_CONFIG.logicalWidth / 2;
+    const cy = GAME_CONFIG.logicalHeight / 2;
+    const boxW = 550;
+    const boxH = 324;
+    const boxX = cx - boxW / 2;
+    const boxY = cy - boxH / 2;
+
+    ctx.save();
+
+    ctx.fillStyle = "rgba(2, 6, 16, 0.76)";
+    ctx.fillRect(0, 0, GAME_CONFIG.logicalWidth, GAME_CONFIG.logicalHeight);
+
+    ctx.fillStyle = "rgba(5, 14, 34, 0.96)";
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+    ctx.strokeStyle = `rgba(56, 189, 248, ${0.65 + pulse * 0.25})`;
+    ctx.shadowColor = "rgba(34, 211, 238, 0.75)";
+    ctx.shadowBlur = 20;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+    ctx.shadowBlur = 0;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    ctx.font = '700 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#38bdf8";
+    ctx.fillText("LEVEL 02  â€¢  DIFFICULTY: MEDIUM", cx, boxY + 34);
+
+    ctx.font = '700 30px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#f0f9ff";
+    ctx.fillText(LEVEL2_CONFIG.name, cx, boxY + 68);
+
+    ctx.font = '400 12.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#bae6fd";
+    ctx.fillText("Enter the Voltage Passage, where unstable electrical energy moves", cx, boxY + 108);
+    ctx.fillText("through the substation. Avoid dangerous surges and capture enough territory.", cx, boxY + 128);
+
+    ctx.fillStyle = "rgba(10, 25, 54, 0.85)";
+    ctx.fillRect(boxX + 44, boxY + 154, boxW - 88, 76);
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(boxX + 44, boxY + 154, boxW - 88, 76);
+
+    ctx.font = '600 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#67e8f9";
+    ctx.fillText(`OBJECTIVE: Capture ${LEVEL2_CONFIG.targetPercentage}% of the grid (${LEVEL2_CONFIG.targetCells} / 400 cells)`, cx, boxY + 174);
+    ctx.fillStyle = "#fb923c";
+    ctx.fillText("HAZARD: Moving electrical surges", cx, boxY + 196);
+    ctx.fillStyle = "#93c5fd";
+    ctx.fillText(`STARTING LIVES: ${LEVEL2_CONFIG.startingLives}`, cx, boxY + 218);
+
+    // START LEVEL & MAIN MENU buttons
+    const btnW = 172;
+    const btnH = 40;
+    const gap = 18;
+    const startX = cx - btnW - gap / 2;
+    const menuX = cx + gap / 2;
+    const btnY = boxY + 254;
+
+    level2State.startButtonBounds = { x: startX, y: btnY, w: btnW, h: btnH };
+    level2State.introMenuButtonBounds = { x: menuX, y: btnY, w: btnW, h: btnH };
+
+    ctx.fillStyle = `rgba(14, 116, 214, ${0.44 + pulse * 0.16})`;
+    ctx.fillRect(startX, btnY, btnW, btnH);
+    ctx.strokeStyle = `rgba(103, 232, 249, ${0.85 + pulse * 0.15})`;
+    ctx.shadowColor = "rgba(34, 211, 238, 0.9)";
+    ctx.shadowBlur = 12;
+    ctx.lineWidth = 1.8;
+    ctx.strokeRect(startX, btnY, btnW, btnH);
+
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "rgba(30, 41, 59, 0.8)";
+    ctx.fillRect(menuX, btnY, btnW, btnH);
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(menuX, btnY, btnW, btnH);
+
+    ctx.font = '700 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#ecfeff";
+    ctx.fillText("START LEVEL", startX + btnW / 2, btnY + btnH / 2);
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillText("MAIN MENU", menuX + btnW / 2, btnY + btnH / 2);
+
+    ctx.restore();
+}
+
+/**
+ * Checks Level 2 (30% = 120 cells) completion condition.
+ * @returns {boolean}
+ */
+function checkLevel2Completion() {
+    if (gameState.currentLevel !== 2) {
+        return false;
+    }
+    return checkLevelCompletion();
+}
+
+/**
+ * Renders the Level 2 Completion Screen with final score, territory %,
+ * captured cell count, remaining lives, and NEXT/REPLAY/MENU buttons.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function showLevel2Complete(ctx = engine.ctx) {
+    const pulse = 0.5 + 0.5 * Math.sin(territoryState.victoryTimer * 4);
+    const cx = GRID_LAYOUT.x + GRID_LAYOUT.size / 2;
+    const cy = GRID_LAYOUT.y + GRID_LAYOUT.size / 2;
+    const boxW = 480;
+    const boxH = 250;
+    const boxX = cx - boxW / 2;
+    const boxY = cy - boxH / 2;
+
+    ctx.save();
+
+    ctx.fillStyle = "rgba(3, 12, 28, 0.94)";
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+
+    ctx.strokeStyle = `rgba(52, 211, 153, ${0.7 + pulse * 0.25})`;
+    ctx.shadowColor = "rgba(52, 211, 153, 0.85)";
+    ctx.shadowBlur = 20;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+    ctx.shadowBlur = 0;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    ctx.font = '700 26px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#6ee7b7";
+    ctx.fillText("LEVEL 02 COMPLETED!", cx, boxY + 40);
+
+    ctx.font = '500 12.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#a7f3d0";
+    ctx.fillText("Congratulations! Voltage Passage surge corridors stabilized.", cx, boxY + 70);
+
+    ctx.font = '600 14px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#e0f2fe";
+    ctx.fillText(
+        `FINAL SCORE: ${territoryState.currentScore}   â€¢   TERRITORY: ${territoryState.capturedPercentage.toFixed(1)}%`,
+        cx,
+        boxY + 106
+    );
+    ctx.fillStyle = "#67e8f9";
+    ctx.fillText(
+        `CAPTURED CELLS: ${territoryState.capturedCells} / ${territoryState.totalGridCells}   â€¢   LIVES: ${healthState.playerLives} / ${healthState.maxPlayerLives}`,
+        cx,
+        boxY + 132
+    );
+    ctx.font = '600 11.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#34d399";
+    ctx.fillText("LEVEL 3: SHADOW GRID UNLOCKED", cx, boxY + 156);
+
+    const btnW = 132;
+    const btnH = 36;
+    const gap = 14;
+    const startX = cx - (btnW * 3 + gap * 2) / 2;
+    const btnY = boxY + 186;
+
+    const buttons = [
+        { label: "NEXT LEVEL", boundsKey: "nextButtonBounds", fill: "rgba(16, 185, 129, 0.35)", stroke: "#34d399" },
+        { label: "REPLAY LEVEL", boundsKey: "replayButtonBounds", fill: "rgba(14, 116, 214, 0.35)", stroke: "#38bdf8" },
+        { label: "MAIN MENU", boundsKey: "menuButtonBounds", fill: "rgba(30, 41, 59, 0.75)", stroke: "#94a3b8" }
+    ];
+
+    ctx.font = '700 11.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    for (let i = 0; i < buttons.length; i++) {
+        const b = buttons[i];
+        const bx = startX + i * (btnW + gap);
+        level2State[b.boundsKey] = { x: bx, y: btnY, w: btnW, h: btnH };
+
+        ctx.fillStyle = b.fill;
+        ctx.fillRect(bx, btnY, btnW, btnH);
+        ctx.strokeStyle = b.stroke;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(bx, btnY, btnW, btnH);
+
+        ctx.fillStyle = "#f0f9ff";
+        ctx.fillText(b.label, bx + btnW / 2, btnY + btnH / 2);
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Renders Level 2 surge warning badge inside the HUD when Level 2 is active.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function updateLevel2HUD(ctx = engine.ctx) {
+    if (gameState.currentLevel !== 2 || level2State.showIntro) {
+        return;
+    }
+
+    if (level2State.surgeAlertActive) {
+        const pulse = 0.5 + 0.5 * Math.sin(level2State.voltagePulse * 2);
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = '700 11px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.fillStyle = `rgba(251, 146, 60, ${0.7 + pulse * 0.3})`;
+        ctx.fillText("âš  ACTIVE SURGE WARNING â€” EVADE CONDUIT ARCS", GAME_CONFIG.logicalWidth / 2, 68);
+        ctx.restore();
+    }
+}
+
+/**
+ * Initializes Level 3 (Shadow Grid) and displays its introduction screen.
+ */
+function initializeLevel3() {
+    gameState.currentLevel = 3;
+    uiState.screen = "GAME";
+    setMusicScene("level3");
+    configureLevel3();
+    level1State.showIntro = false;
+    level1State.showComplete = false;
+    level2State.showIntro = false;
+    level2State.showComplete = false;
+    level4State.showIntro = false;
+    level4State.showComplete = false;
+    level5State.showIntro = false;
+    level5State.finalVictory = false;
+    level3State.showIntro = true;
+    level3State.showComplete = false;
+    gameState.gameRunning = false;
+    player.status = "STANDBY";
+}
+
+/**
+ * Configures Level 3 settings: 20x20 grid, 40% target (160 cells), 3 lives,
+ * normal player speed, rotating spotlight, darkness, fog of war, and 3 electrical surges.
+ */
+function configureLevel3() {
+    inputSettings.movementAnimationSpeed = LEVEL3_CONFIG.playerSpeed;
+    player.playerSpeed = LEVEL3_CONFIG.playerSpeed;
+
+    tutorialState.active = false;
+    level3State.surgeAlertActive = false;
+    level3State.nearestSurgeDist = Infinity;
+    level3State.visibleCellCount = 0;
+    level3State.discoveredCellCount = 0;
+
+    initializeHealthSystem();
+    resetTerritoryState(true);
+    createGrid();
+    createPlayer();
+    configureLevel3Spotlight();
+    configureLevel3Visibility();
+    configureLevel3Surges();
+}
+
+/**
+ * Configures and resets the Phase 11 rotating spotlight system for Level 3.
+ */
+function configureLevel3Spotlight() {
+    setSpotlightForLevel(3);
+    spotlight.spotlightRotationSpeed = LEVEL3_CONFIG.spotlightSpeed;
+    spotlight.spotlightRadius = LEVEL3_CONFIG.spotlightRadius;
+    spotlight.spotlightConeWidth = LEVEL3_CONFIG.spotlightConeWidth;
+    spotlight.spotlightAngle = 0;
+    spotlight.pulsePhase = 0;
+    spotlight.spotlightEnabled = true;
+    spotlight.intensity = 1;
+}
+
+/**
+ * Configures and resets the Phase 12 darkness and fog-of-war visibility system for Level 3.
+ */
+function configureLevel3Visibility() {
+    setVisibilityForLevel(3);
+    resetVisibility();
+}
+
+/**
+ * Configures and spawns Level 3 horizontal, vertical, and patrol electrical surges.
+ */
