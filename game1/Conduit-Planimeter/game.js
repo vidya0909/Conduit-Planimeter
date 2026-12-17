@@ -5696,3 +5696,817 @@ function handleKeyDown(event) {
 /**
  * Removes released movement keys from the active input queue.
  * @param {KeyboardEvent} event
+ */
+function handleKeyUp(event) {
+    const direction = mapKeyToDirection(event);
+    if (!direction) {
+        return;
+    }
+
+    const index = engine.activeKeys.indexOf(direction);
+    if (index !== -1) {
+        engine.activeKeys.splice(index, 1);
+    }
+
+    if (engine.activeKeys.length === 0) {
+        engine.repeatTimer = 0;
+    }
+}
+
+/**
+ * Preserved Phase 6 keyboard handler aliases.
+ */
+function handlePlayerInput(event) {
+    handleKeyDown(event);
+}
+
+function handlePlayerKeyUp(event) {
+    handleKeyUp(event);
+}
+
+/**
+ * Processes held keyboard input with controlled repeat intervals and
+ * enforces four-directional priority without conflicts.
+ * @param {number} deltaTime
+ */
+function processPlayerInput(deltaTime) {
+    if (!inputSettings.keyboardEnabled || !canAcceptGameplayInput()) {
+        return;
+    }
+
+    if (engine.repeatTimer > 0) {
+        engine.repeatTimer = Math.max(0, engine.repeatTimer - deltaTime);
+    }
+
+    if (!player.isMoving && engine.activeKeys.length > 0 && engine.repeatTimer <= 0) {
+        inputSettings.currentInputMethod = "KEYBOARD";
+        const nextDir = engine.activeKeys[engine.activeKeys.length - 1];
+        if (movePlayer(nextDir)) {
+            engine.repeatTimer = inputSettings.movementRepeatDelay;
+        } else {
+            engine.repeatTimer = inputSettings.movementRepeatDelay;
+        }
+    }
+}
+
+/**
+ * Updates smooth player interpolation between grid cells and synchronizes coordinates.
+ * @param {number} deltaTime
+ */
+function updatePlayerPosition(deltaTime) {
+    if (player.isMoving) {
+        player.moveProgress += deltaTime * player.playerSpeed;
+
+        // Record glowing trail sample while moving
+        player.trail.push({
+            x: player.playerX,
+            y: player.playerY,
+            life: 0.24,
+            maxLife: 0.24
+        });
+        if (player.trail.length > 16) {
+            player.trail.shift();
+        }
+
+        if (player.moveProgress >= 1) {
+            player.moveProgress = 1;
+            player.playerX = player.targetX;
+            player.playerY = player.targetY;
+            player.isMoving = false;
+        } else {
+            // Smooth ease-out interpolation between adjacent cells
+            const t = 1 - Math.pow(1 - player.moveProgress, 2);
+            player.playerX = player.startX + (player.targetX - player.startX) * t;
+            player.playerY = player.startY + (player.targetY - player.startY) * t;
+        }
+
+        gameState.playerPosition.x = player.playerX;
+        gameState.playerPosition.y = player.playerY;
+    }
+}
+
+/**
+ * Updates player visual effects: rotating energy ring, plasma core pulse,
+ * orbiting particles, trail fade, and blocked-collision animation.
+ * @param {number} deltaTime
+ */
+function animatePlayerEffects(deltaTime) {
+    player.ringAngle = (player.ringAngle + deltaTime * 2.4) % (Math.PI * 2);
+    player.pulsePhase += deltaTime * 4.2;
+
+    if (player.blockedTimer > 0) {
+        player.blockedTimer = Math.max(0, player.blockedTimer - deltaTime);
+    }
+
+    for (const p of player.plasmaParticles) {
+        p.angle = (p.angle + deltaTime * p.speed) % (Math.PI * 2);
+    }
+
+    for (let i = player.trail.length - 1; i >= 0; i--) {
+        player.trail[i].life -= deltaTime;
+        if (player.trail[i].life <= 0) {
+            player.trail.splice(i, 1);
+        }
+    }
+}
+
+/**
+ * Main per-frame player update processing input, movement, and visual animations.
+ * @param {number} deltaTime
+ */
+function updatePlayer(deltaTime) {
+    processPlayerInput(deltaTime);
+    updatePlayerPosition(deltaTime);
+    animatePlayerEffects(deltaTime);
+}
+
+/**
+ * Updates grid cell coordinates and dimensions to stay aligned with GRID_LAYOUT
+ * without recreating existing cell states.
+ */
+function updateGridLayout() {
+    const { x, y, rows, cols, cellSize } = GRID_LAYOUT;
+    if (grid.length !== rows) {
+        createGrid();
+        return;
+    }
+
+    for (let row = 0; row < rows; row++) {
+        for (let col = 0; col < cols; col++) {
+            const cell = grid[row][col];
+            cell.x = x + col * cellSize;
+            cell.y = y + row * cellSize;
+            cell.width = cellSize;
+            cell.height = cellSize;
+        }
+    }
+}
+
+/**
+ * Synchronizes the grid, player coordinates, and trace points when the browser resizes.
+ */
+function resizeGrid() {
+    updateGridLayout();
+
+    if (grid[player.playerRow] && grid[player.playerRow][player.playerCol]) {
+        const cell = grid[player.playerRow][player.playerCol];
+        player.targetX = cell.x + cell.width / 2;
+        player.targetY = cell.y + cell.height / 2;
+        if (!player.isMoving) {
+            player.playerX = player.targetX;
+            player.playerY = player.targetY;
+            player.startX = player.targetX;
+            player.startY = player.targetY;
+        }
+    }
+
+    for (const pt of traceState.path) {
+        const cell = grid[pt.row] && grid[pt.row][pt.col];
+        if (cell) {
+            pt.x = cell.x + cell.width / 2;
+            pt.y = cell.y + cell.height / 2;
+        }
+    }
+
+    if (traceState.startPoint) {
+        const sCell = grid[traceState.startPoint.row] && grid[traceState.startPoint.row][traceState.startPoint.col];
+        if (sCell) {
+            traceState.startPoint.x = sCell.x + sCell.width / 2;
+            traceState.startPoint.y = sCell.y + sCell.height / 2;
+        }
+    }
+
+    if (areaState.vertices.length > 0) {
+        let sumX = 0;
+        let sumY = 0;
+        for (const v of areaState.vertices) {
+            const cell = grid[v.row] && grid[v.row][v.col];
+            if (cell) {
+                v.screenX = cell.x + cell.width / 2;
+                v.screenY = cell.y + cell.height / 2;
+            }
+            sumX += v.screenX;
+            sumY += v.screenY;
+        }
+        areaState.centerX = sumX / areaState.vertices.length;
+        areaState.centerY = sumY / areaState.vertices.length;
+    }
+
+    spotlight.spotlightPositionX = GRID_LAYOUT.x + GRID_LAYOUT.size / 2;
+    spotlight.spotlightPositionY = GRID_LAYOUT.y + GRID_LAYOUT.size / 2;
+
+    for (const surge of surges) {
+        for (const wp of surge.path) {
+            const cell = grid[wp.row] && grid[wp.row][wp.col];
+            if (cell) {
+                wp.x = cell.x + cell.width / 2;
+                wp.y = cell.y + cell.height / 2;
+            }
+        }
+        const sCell = grid[surge.startRow] && grid[surge.startRow][surge.startCol];
+        if (sCell) {
+            surge.startX = sCell.x + sCell.width / 2;
+            surge.startY = sCell.y + sCell.height / 2;
+        }
+    }
+}
+
+/**
+ * Converts browser screen coordinates into a grid cell object inside the 20x20 grid,
+ * returning null if the coordinates lie outside the playable grid boundaries.
+ * @param {number} mouseX - Mouse X coordinate relative to the viewport (clientX).
+ * @param {number} mouseY - Mouse Y coordinate relative to the viewport (clientY).
+ * @returns {object|null}
+ */
+function convertMouseToGrid(mouseX, mouseY) {
+    if (!engine.canvas || engine.scale <= 0) {
+        return null;
+    }
+
+    const rect = engine.canvas.getBoundingClientRect();
+    const canvasX = mouseX - rect.left;
+    const canvasY = mouseY - rect.top;
+
+    const logicalX = (canvasX - engine.offsetX) / engine.scale;
+    const logicalY = (canvasY - engine.offsetY) / engine.scale;
+
+    const { x, y, size, rows, cols, cellSize } = GRID_LAYOUT;
+    if (
+        logicalX < x ||
+        logicalX >= x + size ||
+        logicalY < y ||
+        logicalY >= y + size
+    ) {
+        return null;
+    }
+
+    const col = Math.floor((logicalX - x) / cellSize);
+    const row = Math.floor((logicalY - y) / cellSize);
+
+    if (row < 0 || row >= rows || col < 0 || col >= cols) {
+        return null;
+    }
+
+    return grid[row][col];
+}
+
+/**
+ * Preserved Phase 5 mouse-to-grid helper delegating to convertMouseToGrid().
+ * @param {number} mouseX
+ * @param {number} mouseY
+ * @returns {object|null}
+ */
+function getCellFromMouse(mouseX, mouseY) {
+    return convertMouseToGrid(mouseX, mouseY);
+}
+
+/**
+ * Checks whether a target cell is a valid neighboring step for mouse movement,
+ * including valid tracing moves and loop closure.
+ * @param {object} cell
+ * @returns {boolean}
+ */
+function isValidMouseNeighbor(cell) {
+    if (!cell) {
+        return false;
+    }
+    const dr = Math.abs(cell.row - player.playerRow);
+    const dc = Math.abs(cell.col - player.playerCol);
+    if (dr + dc !== 1 || cell.type === CELL_TYPES.WALL || cell.type === CELL_TYPES.HAZARD) {
+        return false;
+    }
+    if (traceState.isTracing) {
+        return validateTracePath(cell.row, cell.col).valid;
+    }
+    return true;
+}
+
+/**
+ * Updates hovered grid cell and cursor feedback on mouse movement.
+ * @param {MouseEvent} event
+ */
+function handleMouseMove(event) {
+    if (uiState.screen !== "GAME") {
+        handleInterfaceMove(event);
+        return;
+    }
+    if (!inputSettings.mouseEnabled || !canAcceptGameplayInput()) {
+        engine.hoveredCell = null;
+        if (engine.canvas) {
+            engine.canvas.style.cursor = "default";
+        }
+        return;
+    }
+
+    const cell = convertMouseToGrid(event.clientX, event.clientY);
+    engine.hoveredCell = cell;
+
+    if (engine.canvas) {
+        if (!cell) {
+            engine.canvas.style.cursor = "default";
+        } else if (cell.type === CELL_TYPES.WALL || cell.type === CELL_TYPES.HAZARD) {
+            engine.canvas.style.cursor = "not-allowed";
+        } else {
+            engine.canvas.style.cursor = "crosshair";
+        }
+    }
+}
+
+/**
+ * Clears hovered cell highlight when the pointer leaves the canvas.
+ */
+function handleMouseLeave() {
+    engine.hoveredCell = null;
+    uiState.hoveredButton = "";
+    if (engine.canvas) {
+        engine.canvas.style.cursor = "default";
+    }
+}
+
+/**
+ * Handles mouse clicks inside the 20x20 grid: ignores out-of-bounds clicks,
+ * defers to keyboard priority while keys are held, selects valid cells,
+ * and moves the player onto valid neighboring cells.
+ * @param {MouseEvent} event
+ */
+function handleMouseClick(event) {
+    if (event.isTrusted) {
+        unlockAudioContext();
+    }
+    if (uiState.screen !== "GAME") {
+        handleInterfaceClick(event);
+        return;
+    }
+
+    // Handle Level 1 Intro START LEVEL button click
+    if (level1State.showIntro && engine.canvas && engine.scale > 0) {
+        const rect = engine.canvas.getBoundingClientRect();
+        const lx = (event.clientX - rect.left - engine.offsetX) / engine.scale;
+        const ly = (event.clientY - rect.top - engine.offsetY) / engine.scale;
+        const btn = level1State.startButtonBounds;
+        if (lx >= btn.x && lx <= btn.x + btn.w && ly >= btn.y && ly <= btn.y + btn.h) {
+            startLevel1();
+        }
+        return;
+    }
+
+    // Handle Level 2 Intro buttons (START LEVEL, MAIN MENU)
+    if (level2State.showIntro && engine.canvas && engine.scale > 0) {
+        const rect = engine.canvas.getBoundingClientRect();
+        const lx = (event.clientX - rect.left - engine.offsetX) / engine.scale;
+        const ly = (event.clientY - rect.top - engine.offsetY) / engine.scale;
+        const isInside = (b) => lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h;
+
+        if (isInside(level2State.startButtonBounds)) {
+            startLevel2();
+            return;
+        }
+        if (isInside(level2State.introMenuButtonBounds)) {
+            goToMainMenu();
+            return;
+        }
+        return;
+    }
+
+    // Handle Level 3 Intro buttons (START LEVEL, MAIN MENU)
+    if (level3State.showIntro && engine.canvas && engine.scale > 0) {
+        const rect = engine.canvas.getBoundingClientRect();
+        const lx = (event.clientX - rect.left - engine.offsetX) / engine.scale;
+        const ly = (event.clientY - rect.top - engine.offsetY) / engine.scale;
+        const isInside = (b) => lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h;
+
+        if (isInside(level3State.startButtonBounds)) {
+            startLevel3();
+            return;
+        }
+        if (isInside(level3State.introMenuButtonBounds)) {
+            goToMainMenu();
+            return;
+        }
+        return;
+    }
+
+    // Handle Level 4 Intro buttons (START LEVEL, MAIN MENU)
+    if (level4State.showIntro && engine.canvas && engine.scale > 0) {
+        const rect = engine.canvas.getBoundingClientRect();
+        const lx = (event.clientX - rect.left - engine.offsetX) / engine.scale;
+        const ly = (event.clientY - rect.top - engine.offsetY) / engine.scale;
+        const isInside = (b) => lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h;
+
+        if (isInside(level4State.startButtonBounds)) {
+            startLevel4();
+            return;
+        }
+        if (isInside(level4State.introMenuButtonBounds)) {
+            goToMainMenu();
+            return;
+        }
+        return;
+    }
+
+    if (level5State.showIntro && engine.canvas && engine.scale > 0) {
+        const rect = engine.canvas.getBoundingClientRect();
+        const lx = (event.clientX - rect.left - engine.offsetX) / engine.scale;
+        const ly = (event.clientY - rect.top - engine.offsetY) / engine.scale;
+        const isInside = (b) => lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h;
+
+        if (isInside(level5State.startButtonBounds)) {
+            startLevel5();
+            return;
+        }
+        if (isInside(level5State.introMenuButtonBounds)) {
+            goToMainMenu();
+            return;
+        }
+        return;
+    }
+
+    // Handle Level 1 Completion screen buttons (NEXT LEVEL, REPLAY LEVEL, MAIN MENU)
+    if (territoryState.levelCompleted && gameState.currentLevel === 1 && engine.canvas && engine.scale > 0) {
+        const rect = engine.canvas.getBoundingClientRect();
+        const lx = (event.clientX - rect.left - engine.offsetX) / engine.scale;
+        const ly = (event.clientY - rect.top - engine.offsetY) / engine.scale;
+        const isInside = (b) => lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h;
+
+        if (isInside(level1State.nextButtonBounds)) {
+            advanceToNextLevel();
+            return;
+        }
+        if (isInside(level1State.replayButtonBounds)) {
+            restartLevel1();
+            return;
+        }
+        if (isInside(level1State.menuButtonBounds)) {
+            goToMainMenu();
+            return;
+        }
+        return;
+    }
+
+    // Handle Level 2 Completion screen buttons (NEXT LEVEL, REPLAY LEVEL, MAIN MENU)
+    if (territoryState.levelCompleted && gameState.currentLevel === 2 && engine.canvas && engine.scale > 0) {
+        const rect = engine.canvas.getBoundingClientRect();
+        const lx = (event.clientX - rect.left - engine.offsetX) / engine.scale;
+        const ly = (event.clientY - rect.top - engine.offsetY) / engine.scale;
+        const isInside = (b) => lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h;
+
+        if (isInside(level2State.nextButtonBounds)) {
+            advanceToNextLevel();
+            return;
+        }
+        if (isInside(level2State.replayButtonBounds)) {
+            restartLevel2();
+            return;
+        }
+        if (isInside(level2State.menuButtonBounds)) {
+            goToMainMenu();
+            return;
+        }
+        return;
+    }
+
+    // Handle Level 3 Completion screen buttons (NEXT LEVEL, REPLAY LEVEL, MAIN MENU)
+    if (territoryState.levelCompleted && gameState.currentLevel === 3 && engine.canvas && engine.scale > 0) {
+        const rect = engine.canvas.getBoundingClientRect();
+        const lx = (event.clientX - rect.left - engine.offsetX) / engine.scale;
+        const ly = (event.clientY - rect.top - engine.offsetY) / engine.scale;
+        const isInside = (b) => lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h;
+
+        if (isInside(level3State.nextButtonBounds)) {
+            advanceToNextLevel();
+            return;
+        }
+        if (isInside(level3State.replayButtonBounds)) {
+            restartLevel3();
+            return;
+        }
+        if (isInside(level3State.menuButtonBounds)) {
+            goToMainMenu();
+            return;
+        }
+        return;
+    }
+
+    // Handle Level 4 Completion screen buttons
+    if (territoryState.levelCompleted && gameState.currentLevel === 4 && engine.canvas && engine.scale > 0) {
+        const rect = engine.canvas.getBoundingClientRect();
+        const lx = (event.clientX - rect.left - engine.offsetX) / engine.scale;
+        const ly = (event.clientY - rect.top - engine.offsetY) / engine.scale;
+        const isInside = (b) => lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h;
+
+        if (isInside(level4State.nextButtonBounds)) {
+            advanceToNextLevel();
+            return;
+        }
+        if (isInside(level4State.replayButtonBounds)) {
+            restartLevel4();
+            return;
+        }
+        if (isInside(level4State.menuButtonBounds)) {
+            goToMainMenu();
+            return;
+        }
+        return;
+    }
+
+    if (level5State.finalVictory && level5State.showFinalMessage && engine.canvas && engine.scale > 0) {
+        const rect = engine.canvas.getBoundingClientRect();
+        const lx = (event.clientX - rect.left - engine.offsetX) / engine.scale;
+        const ly = (event.clientY - rect.top - engine.offsetY) / engine.scale;
+        const isInside = (b) => lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h;
+
+        if (isInside(level5State.playAgainButtonBounds)) {
+            restartLevel5();
+            return;
+        }
+        if (isInside(level5State.menuButtonBounds)) {
+            goToMainMenu();
+            return;
+        }
+        return;
+    }
+
+    // Handle Tutorial SKIP TUTORIAL button click without blocking grid clicks
+    if (tutorialState.active && !tutorialState.skipped && engine.canvas && engine.scale > 0) {
+        const rect = engine.canvas.getBoundingClientRect();
+        const lx = (event.clientX - rect.left - engine.offsetX) / engine.scale;
+        const ly = (event.clientY - rect.top - engine.offsetY) / engine.scale;
+        const sb = tutorialState.skipButtonBounds;
+        if (lx >= sb.x && lx <= sb.x + sb.w && ly >= sb.y && ly <= sb.y + sb.h) {
+            skipTutorial();
+            return;
+        }
+    }
+
+    // Allow clicking the Restart Level button on the Game Over overlay
+    if (gameState.isGameOver && engine.canvas && engine.scale > 0) {
+        const rect = engine.canvas.getBoundingClientRect();
+        const lx = (event.clientX - rect.left - engine.offsetX) / engine.scale;
+        const ly = (event.clientY - rect.top - engine.offsetY) / engine.scale;
+        const restart = healthState.restartButtonBounds;
+        const menu = healthState.menuButtonBounds;
+        if (lx >= restart.x && lx <= restart.x + restart.w && ly >= restart.y && ly <= restart.y + restart.h) {
+            restartCurrentLevel();
+        } else if (lx >= menu.x && lx <= menu.x + menu.w && ly >= menu.y && ly <= menu.y + menu.h) {
+            goToMainMenu();
+        }
+        return;
+    }
+
+    if (!inputSettings.mouseEnabled || !canAcceptGameplayInput()) {
+        return;
+    }
+
+    // Ignore clicks outside the grid boundaries
+    const cell = convertMouseToGrid(event.clientX, event.clientY);
+    if (!cell) {
+        return;
+    }
+
+    // Give keyboard movement priority while keyboard keys are actively held
+    if (engine.activeKeys.length > 0) {
+        return;
+    }
+
+    inputSettings.currentInputMethod = "MOUSE";
+
+    // Prevent interaction with blocked WALL or HAZARD cells
+    if (cell.type === CELL_TYPES.WALL || cell.type === CELL_TYPES.HAZARD) {
+        engine.invalidCell = cell;
+        engine.invalidCellTimer = 0.35;
+        player.blockedTimer = 0.24;
+        return;
+    }
+
+    engine.selectedCell = cell;
+
+    // Move player if a valid neighboring cell was clicked
+    const dr = cell.row - player.playerRow;
+    const dc = cell.col - player.playerCol;
+    if (Math.abs(dr) + Math.abs(dc) === 1 && !player.isMoving) {
+        if (dr === -1) {
+            movePlayer("UP");
+        } else if (dr === 1) {
+            movePlayer("DOWN");
+        } else if (dc === -1) {
+            movePlayer("LEFT");
+        } else if (dc === 1) {
+            movePlayer("RIGHT");
+        }
+    }
+}
+
+/**
+ * Populates subtle floating ionized particles across the logical substation space.
+ */
+function initParticles() {
+    engine.particles = [];
+    for (let i = 0; i < GAME_CONFIG.particleCount; i++) {
+        engine.particles.push({
+            x: Math.random() * GAME_CONFIG.logicalWidth,
+            y: Math.random() * GAME_CONFIG.logicalHeight,
+            radius: 0.8 + Math.random() * 1.6,
+            speedY: -(6 + Math.random() * 14),
+            speedX: (Math.random() - 0.5) * 8,
+            alpha: 0.15 + Math.random() * 0.35,
+            phase: Math.random() * Math.PI * 2
+        });
+    }
+}
+
+/**
+ * Resizes the canvas backing store to fit the browser window while keeping
+ * crisp high-DPI pixel density and computing an aspect-ratio-preserving
+ * transform for the logical 16:9 substation layout.
+ */
+function resizeCanvas() {
+    const { canvas, ctx } = engine;
+    if (!canvas || !ctx) {
+        return;
+    }
+
+    const dpr = window.devicePixelRatio || 1;
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+
+    engine.dpr = dpr;
+    engine.viewportWidth = width;
+    engine.viewportHeight = height;
+
+    canvas.width = Math.max(1, Math.floor(width * dpr));
+    canvas.height = Math.max(1, Math.floor(height * dpr));
+
+    const scaleX = width / GAME_CONFIG.logicalWidth;
+    const scaleY = height / GAME_CONFIG.logicalHeight;
+    engine.scale = Math.min(scaleX, scaleY);
+
+    engine.offsetX = (width - GAME_CONFIG.logicalWidth * engine.scale) / 2;
+    engine.offsetY = (height - GAME_CONFIG.logicalHeight * engine.scale) / 2;
+
+    resizeGrid();
+}
+
+/**
+ * Continuous requestAnimationFrame loop calculating delta time in seconds
+ * and driving update() and render() every frame.
+ * @param {number} timestamp - High-resolution timestamp from requestAnimationFrame.
+ */
+function gameLoop(timestamp) {
+    const rawDelta = (timestamp - engine.lastTimestamp) / 1000;
+    engine.lastTimestamp = timestamp;
+
+    // Clamp delta time so tab-switching does not cause large animation jumps
+    const deltaTime = Math.min(Math.max(rawDelta, 0), GAME_CONFIG.maxDeltaTime);
+
+    update(deltaTime);
+    render();
+
+    engine.animationFrameId = window.requestAnimationFrame(gameLoop);
+}
+
+/**
+ * Updates animation timers, floating particles, electrical sparks,
+ * and smooth visual transitions.
+ * @param {number} deltaTime - Elapsed time since the previous frame in seconds.
+ */
+function update(deltaTime) {
+    updateAchievementToast(deltaTime);
+    if (engine.statusNoticeTimer > 0) {
+        engine.statusNoticeTimer = Math.max(0, engine.statusNoticeTimer - deltaTime);
+        if (engine.statusNoticeTimer === 0) {
+            engine.statusNotice = "";
+        }
+    }
+
+    if (engine.invalidCellTimer > 0) {
+        engine.invalidCellTimer = Math.max(0, engine.invalidCellTimer - deltaTime);
+        if (engine.invalidCellTimer === 0) {
+            engine.invalidCell = null;
+        }
+    }
+
+    // Keep ambient substation animations alive on intro screens
+    if (level1State.showIntro || level2State.showIntro || level3State.showIntro || level4State.showIntro || level5State.showIntro) {
+        engine.elapsedTime += deltaTime;
+        if (engine.fadeAlpha < 1) {
+            engine.fadeAlpha = Math.min(1, engine.fadeAlpha + deltaTime * 2.5);
+        }
+        updateParticles(deltaTime);
+        updateSparks(deltaTime);
+        return;
+    }
+
+    if (uiState.screen !== "GAME" || !gameState.gameRunning || gameState.gamePaused) {
+        engine.elapsedTime += deltaTime;
+        if (engine.fadeAlpha < 1) {
+            engine.fadeAlpha = Math.min(1, engine.fadeAlpha + deltaTime * 2.5);
+        }
+        if (settingsState.visualEffects) {
+            updateParticles(deltaTime);
+            updateSparks(deltaTime);
+        }
+        return;
+    }
+
+    engine.elapsedTime += deltaTime;
+
+    if (engine.fadeAlpha < 1) {
+        engine.fadeAlpha = Math.min(1, engine.fadeAlpha + deltaTime * 2.5);
+    }
+
+    // Keep centered title as a subtle watermark so the player marker at center stays clearly visible
+    const targetTitleFade = (engine.hoveredCell || engine.selectedCell || player.isMoving || traceState.isTracing) ? 0.08 : 0.16;
+    engine.titleFade += (targetTitleFade - engine.titleFade) * Math.min(1, deltaTime * 10);
+
+    updatePlayer(deltaTime);
+    updateTracing(deltaTime);
+    updateAreaPreview(deltaTime);
+    updateTerritoryEffects(deltaTime);
+    updateSpotlight(deltaTime);
+    updateVisibility(deltaTime);
+    updateSurges(deltaTime);
+    updateLevel2(deltaTime);
+    updateLevel3(deltaTime);
+    updateLevel4(deltaTime);
+    updateLevel5(deltaTime);
+    updateInvulnerability(deltaTime);
+    checkPlayerSurgeCollision();
+    updateTutorial(deltaTime);
+    if (settingsState.visualEffects) {
+        updateParticles(deltaTime);
+        updateSparks(deltaTime);
+    }
+}
+
+/**
+ * Initializes or restores the player's health and 3-life shield system.
+ */
+function initializeHealthSystem() {
+    healthState.maxPlayerLives = 3;
+    healthState.playerLives = healthState.maxPlayerLives;
+    healthState.playerHealth = 100;
+    healthState.isPlayerDamaged = false;
+    healthState.isPlayerInvulnerable = false;
+    healthState.damageAnimationTimer = 0;
+    healthState.invulnerabilityTimer = 0;
+    healthState.screenFlashTimer = 0;
+    healthState.screenShakeTimer = 0;
+    healthState.lifeLossAnimTimer = 0;
+    healthState.damageParticles = [];
+    gameState.lives = healthState.playerLives;
+}
+
+/**
+ * Unlocks Web Audio safely inside an explicit user gesture.
+ */
+function unlockAudioContext() {
+    try {
+        const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextConstructor) {
+            if (!audioState.audioWarningShown) {
+                console.warn("Web Audio is unavailable; Conduit Planimeter will run without sound.");
+                audioState.audioWarningShown = true;
+            }
+            return;
+        }
+        if (!engine.audioCtx) {
+            engine.audioCtx = new AudioContextConstructor();
+            audioState.context = engine.audioCtx;
+            audioState.masterGain = engine.audioCtx.createGain();
+            audioState.musicGain = engine.audioCtx.createGain();
+            audioState.sfxGain = engine.audioCtx.createGain();
+            audioState.musicGain.connect(audioState.masterGain);
+            audioState.sfxGain.connect(audioState.masterGain);
+            audioState.masterGain.connect(engine.audioCtx.destination);
+            updateAudioVolumes();
+        }
+        if (engine.audioCtx.state === "suspended") {
+            engine.audioCtx.resume().then(() => {
+                startBackgroundMusic(audioState.desiredTrack);
+            }).catch((error) => {
+                console.warn("Audio playback could not be resumed.", error);
+            });
+        } else {
+            startBackgroundMusic(audioState.desiredTrack);
+        }
+    } catch (error) {
+        if (!audioState.audioWarningShown) {
+            console.warn("Audio initialization failed; gameplay remains available without sound.", error);
+            audioState.audioWarningShown = true;
+        }
+    }
+}
+
+function updateAudioVolumes() {
+    if (!audioState.context || !audioState.masterGain) return;
+    const now = audioState.context.currentTime;
+    audioState.masterGain.gain.setTargetAtTime(settingsState.muted ? 0 : settingsState.masterVolume, now, 0.03);
+    audioState.musicGain.gain.setTargetAtTime(settingsState.musicVolume, now, 0.03);
+    audioState.sfxGain.gain.setTargetAtTime(settingsState.sfxVolume, now, 0.03);
+    gameState.soundEnabled = !settingsState.muted;
+}
+
+function setMusicScene(track) {
+    audioState.desiredTrack = track;
+    if (audioState.context && audioState.context.state === "running") {
+        startBackgroundMusic(track);
