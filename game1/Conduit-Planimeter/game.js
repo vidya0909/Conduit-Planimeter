@@ -9359,3 +9359,410 @@ function updateLivesHUD(ctx = engine.ctx) {
     // GAME OVER overlay screen when playerLives reaches zero
     if (gameState.isGameOver) {
         const cx = GRID_LAYOUT.x + GRID_LAYOUT.size / 2;
+        const cy = GRID_LAYOUT.y + GRID_LAYOUT.size / 2;
+        const boxW = 460;
+        const boxH = 220;
+
+        ctx.fillStyle = "rgba(4, 8, 20, 0.92)";
+        ctx.fillRect(cx - boxW / 2, cy - boxH / 2, boxW, boxH);
+
+        ctx.strokeStyle = "rgba(248, 113, 113, 0.85)";
+        ctx.shadowColor = "rgba(239, 68, 68, 0.85)";
+        ctx.shadowBlur = 18;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(cx - boxW / 2, cy - boxH / 2, boxW, boxH);
+
+        ctx.shadowBlur = 0;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = '700 28px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.fillStyle = "#fca5a5";
+        ctx.fillText("GAME OVER", cx, cy - 72);
+
+        ctx.font = '600 14px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.fillStyle = "#e0f2fe";
+        ctx.fillText(
+            `FINAL SCORE: ${territoryState.currentScore}   â€¢   TERRITORY: ${territoryState.capturedPercentage.toFixed(1)}%`,
+            cx,
+            cy - 30
+        );
+
+        ctx.font = '500 12px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.fillStyle = "#94a3b8";
+        ctx.fillText(`TERRITORY ${territoryState.capturedPercentage.toFixed(1)}%  â€¢  LIVES ${healthState.playerLives}`, cx, cy - 5);
+
+        const btnW = 160;
+        const btnH = 36;
+        const btnY = cy + 27;
+        const restartX = cx - btnW - 12;
+        const menuX = cx + 12;
+        healthState.restartButtonBounds = { x: restartX, y: btnY, w: btnW, h: btnH };
+        healthState.menuButtonBounds = { x: menuX, y: btnY, w: btnW, h: btnH };
+
+        ctx.fillStyle = "rgba(14, 116, 214, 0.35)";
+        ctx.fillRect(restartX, btnY, btnW, btnH);
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(restartX, btnY, btnW, btnH);
+        ctx.fillStyle = "rgba(30, 41, 59, 0.82)";
+        ctx.fillRect(menuX, btnY, btnW, btnH);
+        ctx.strokeStyle = "#94a3b8";
+        ctx.strokeRect(menuX, btnY, btnW, btnH);
+
+        ctx.font = '700 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.fillStyle = "#e0f2fe";
+        ctx.fillText("RETRY LEVEL", restartX + btnW / 2, btnY + btnH / 2);
+        ctx.fillStyle = "#cbd5e1";
+        ctx.fillText("MAIN MENU", menuX + btnW / 2, btnY + btnH / 2);
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Renders the Level 1 (Training Chamber) introduction screen before gameplay begins.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function showLevelIntroduction(ctx = engine.ctx) {
+    if (!level1State.showIntro) {
+        return;
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(engine.elapsedTime * 3.0);
+    const cx = GAME_CONFIG.logicalWidth / 2;
+    const cy = GAME_CONFIG.logicalHeight / 2;
+    const boxW = 540;
+    const boxH = 310;
+    const boxX = cx - boxW / 2;
+    const boxY = cy - boxH / 2;
+
+    ctx.save();
+
+    // Subtle dimmed backdrop behind intro panel
+    ctx.fillStyle = "rgba(2, 6, 16, 0.72)";
+    ctx.fillRect(0, 0, GAME_CONFIG.logicalWidth, GAME_CONFIG.logicalHeight);
+
+    // Holographic intro panel
+    ctx.fillStyle = "rgba(5, 14, 34, 0.95)";
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+    ctx.strokeStyle = `rgba(56, 189, 248, ${0.65 + pulse * 0.25})`;
+    ctx.shadowColor = "rgba(34, 211, 238, 0.75)";
+    ctx.shadowBlur = 20;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+    ctx.shadowBlur = 0;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    ctx.font = '700 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#38bdf8";
+    ctx.fillText("LEVEL 01  â€¢  DIFFICULTY: EASY", cx, boxY + 34);
+
+    ctx.font = '700 30px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#f0f9ff";
+    ctx.fillText(LEVEL1_CONFIG.name, cx, boxY + 68);
+
+    // Description lines
+    ctx.font = '400 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#bae6fd";
+    ctx.fillText("Welcome to the Conduit Training Chamber. Learn to control your", cx, boxY + 110);
+    ctx.fillText("plasma planimeter, trace boundaries and capture electrical territory.", cx, boxY + 130);
+
+    // Mission specs card
+    ctx.fillStyle = "rgba(10, 25, 54, 0.85)";
+    ctx.fillRect(boxX + 46, boxY + 156, boxW - 92, 62);
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(boxX + 46, boxY + 156, boxW - 92, 62);
+
+    ctx.font = '600 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#67e8f9";
+    ctx.fillText(`OBJECTIVE: Capture ${LEVEL1_CONFIG.targetPercentage}% of the grid (80 / 400 cells)`, cx, boxY + 176);
+    ctx.fillStyle = "#93c5fd";
+    ctx.fillText(`STARTING LIVES: ${LEVEL1_CONFIG.startingLives}   â€¢   HAZARDS: DISABLED`, cx, boxY + 199);
+
+    // Glowing START LEVEL button
+    const btnW = 200;
+    const btnH = 42;
+    const btnX = cx - btnW / 2;
+    const btnY = boxY + 240;
+    level1State.startButtonBounds = { x: btnX, y: btnY, w: btnW, h: btnH };
+
+    ctx.fillStyle = `rgba(14, 116, 214, ${0.42 + pulse * 0.16})`;
+    ctx.fillRect(btnX, btnY, btnW, btnH);
+    ctx.strokeStyle = `rgba(103, 232, 249, ${0.8 + pulse * 0.2})`;
+    ctx.shadowColor = "rgba(34, 211, 238, 0.9)";
+    ctx.shadowBlur = 14;
+    ctx.lineWidth = 1.8;
+    ctx.strokeRect(btnX, btnY, btnW, btnH);
+
+    ctx.shadowBlur = 0;
+    ctx.font = '700 14px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#ecfeff";
+    ctx.fillText("START LEVEL", cx, btnY + btnH / 2);
+
+    ctx.restore();
+}
+
+/**
+ * Renders the non-blocking interactive tutorial hologram card on the left wing
+ * and visual tutorial demonstration markers on the grid.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawTutorialInstructions(ctx = engine.ctx) {
+    if (
+        gameState.currentLevel !== 1 ||
+        !settingsState.tutorialHints ||
+        level1State.showIntro ||
+        territoryState.levelCompleted ||
+        !tutorialState.active ||
+        tutorialState.skipped
+    ) {
+        return;
+    }
+
+    const stepInfo = TUTORIAL_STEPS[tutorialState.currentStep - 1];
+    if (!stepInfo) {
+        return;
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(engine.elapsedTime * 3.8);
+
+    ctx.save();
+
+    // 1. Visual demonstration markers on the grid (non-blocking)
+    if (tutorialState.currentStep === 3) {
+        // Holographic closed-loop demonstration preview around (10,10)-(12,12)
+        const demoPts = [
+            grid[8][8],
+            grid[8][12],
+            grid[12][12],
+            grid[12][8]
+        ];
+        if (demoPts[0] && demoPts[1] && demoPts[2] && demoPts[3]) {
+            ctx.strokeStyle = `rgba(56, 189, 248, ${0.35 + pulse * 0.25})`;
+            ctx.setLineDash([6, 6]);
+            ctx.lineDashOffset = -(engine.elapsedTime * 28);
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(demoPts[0].x + 13, demoPts[0].y + 13);
+            for (let i = 1; i < demoPts.length; i++) {
+                ctx.lineTo(demoPts[i].x + 13, demoPts[i].y + 13);
+            }
+            ctx.closePath();
+            ctx.stroke();
+            ctx.setLineDash([]);
+        }
+    } else if (tutorialState.currentStep === 4 && traceState.startPoint) {
+        // Highlight closing start point clearly
+        ctx.strokeStyle = `rgba(52, 211, 153, ${0.55 + pulse * 0.4})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(traceState.startPoint.x, traceState.startPoint.y, 15 + pulse * 4, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+
+    // 2. Left-wing Training Hologram panel (outside the 20x20 grid so controls & cells stay 100% clear)
+    const cardX = 56;
+    const cardY = 236;
+    const cardW = 284;
+    const cardH = 240;
+
+    ctx.fillStyle = "rgba(4, 14, 34, 0.92)";
+    ctx.fillRect(cardX, cardY, cardW, cardH);
+
+    ctx.strokeStyle = `rgba(56, 189, 248, ${0.55 + pulse * 0.25})`;
+    ctx.shadowColor = "rgba(34, 211, 238, 0.55)";
+    ctx.shadowBlur = 12;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(cardX, cardY, cardW, cardH);
+
+    ctx.shadowBlur = 0;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+
+    // Header & step badge
+    ctx.font = '700 11px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#38bdf8";
+    ctx.fillText(`TRAINING HOLOGRAM  â€¢  STEP ${stepInfo.step}/${tutorialState.totalSteps}`, cardX + 14, cardY + 22);
+
+    ctx.font = '700 15px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#e0f2fe";
+    ctx.fillText(stepInfo.title, cardX + 14, cardY + 46);
+
+    // Tutorial step progress bar
+    const barX = cardX + 14;
+    const barY = cardY + 64;
+    const barW = cardW - 28;
+    ctx.fillStyle = "rgba(30, 58, 99, 0.65)";
+    ctx.fillRect(barX, barY, barW, 5);
+    ctx.fillStyle = "#22d3ee";
+    ctx.fillRect(barX, barY, barW * (stepInfo.step / tutorialState.totalSteps), 5);
+
+    // Wrap instruction text cleanly inside the hologram panel
+    ctx.font = '500 12.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#bae6fd";
+    const words = stepInfo.instruction.split(" ");
+    let line = "";
+    let lineY = cardY + 94;
+    for (const word of words) {
+        const testLine = line ? `${line} ${word}` : word;
+        if (ctx.measureText(testLine).width > cardW - 28) {
+            ctx.fillText(line, cardX + 14, lineY);
+            line = word;
+            lineY += 20;
+        } else {
+            line = testLine;
+        }
+    }
+    if (line) {
+        ctx.fillText(line, cardX + 14, lineY);
+    }
+
+    // Helpful control badge
+    ctx.font = '600 11px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#67e8f9";
+    const hintText = stepInfo.step === 1
+        ? "ACTION: Press Arrow / WASD"
+        : stepInfo.step === 2
+            ? "ACTION: Press SPACE"
+            : stepInfo.step === 3
+                ? "ACTION: Trace 3+ cells"
+                : stepInfo.step === 4
+                    ? "ACTION: Return to green start node"
+                    : stepInfo.step === 5
+                        ? "SYSTEM: Territory scored!"
+                        : `PROGRESS: ${territoryState.capturedPercentage.toFixed(1)}% / 20%`;
+    ctx.fillText(hintText, cardX + 14, cardY + 174);
+
+    // Clickable SKIP TUTORIAL button
+    const sBtnW = 128;
+    const sBtnH = 26;
+    const sBtnX = cardX + 14;
+    const sBtnY = cardY + cardH - 38;
+    tutorialState.skipButtonBounds = { x: sBtnX, y: sBtnY, w: sBtnW, h: sBtnH };
+
+    ctx.fillStyle = "rgba(15, 35, 68, 0.85)";
+    ctx.fillRect(sBtnX, sBtnY, sBtnW, sBtnH);
+    ctx.strokeStyle = "rgba(148, 197, 255, 0.45)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(sBtnX, sBtnY, sBtnW, sBtnH);
+
+    ctx.textAlign = "center";
+    ctx.font = '600 10.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#93c5fd";
+    ctx.fillText("SKIP TUTORIAL", sBtnX + sBtnW / 2, sBtnY + sBtnH / 2);
+
+    ctx.restore();
+}
+
+/**
+ * Renders the Level 01 Completion Screen with final stats and
+ * NEXT LEVEL, REPLAY LEVEL, and MAIN MENU buttons.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function showLevel1Complete(ctx = engine.ctx) {
+    const pulse = 0.5 + 0.5 * Math.sin(territoryState.victoryTimer * 4);
+    const cx = GRID_LAYOUT.x + GRID_LAYOUT.size / 2;
+    const cy = GRID_LAYOUT.y + GRID_LAYOUT.size / 2;
+    const boxW = 470;
+    const boxH = 240;
+    const boxX = cx - boxW / 2;
+    const boxY = cy - boxH / 2;
+
+    ctx.save();
+
+    ctx.fillStyle = "rgba(3, 12, 28, 0.94)";
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+
+    ctx.strokeStyle = `rgba(52, 211, 153, ${0.7 + pulse * 0.25})`;
+    ctx.shadowColor = "rgba(52, 211, 153, 0.85)";
+    ctx.shadowBlur = 20;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+    ctx.shadowBlur = 0;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    ctx.font = '700 26px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#6ee7b7";
+    ctx.fillText("LEVEL 01 COMPLETED!", cx, boxY + 42);
+
+    ctx.font = '500 12.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#a7f3d0";
+    ctx.fillText("Congratulations! Training Chamber calibration mastered.", cx, boxY + 72);
+
+    ctx.font = '600 14px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#e0f2fe";
+    ctx.fillText(
+        `FINAL SCORE: ${territoryState.currentScore}   â€¢   TERRITORY: ${territoryState.capturedPercentage.toFixed(1)}%`,
+        cx,
+        boxY + 110
+    );
+    ctx.fillStyle = "#67e8f9";
+    ctx.fillText(
+        `LIVES REMAINING: ${healthState.playerLives} / ${healthState.maxPlayerLives}   â€¢   LEVEL 2 UNLOCKED`,
+        cx,
+        boxY + 136
+    );
+
+    // Three action buttons: NEXT LEVEL, REPLAY LEVEL, MAIN MENU
+    const btnW = 132;
+    const btnH = 36;
+    const gap = 14;
+    const startX = cx - (btnW * 3 + gap * 2) / 2;
+    const btnY = boxY + 178;
+
+    const buttons = [
+        { label: "NEXT LEVEL", boundsKey: "nextButtonBounds", fill: "rgba(16, 185, 129, 0.35)", stroke: "#34d399" },
+        { label: "REPLAY LEVEL", boundsKey: "replayButtonBounds", fill: "rgba(14, 116, 214, 0.35)", stroke: "#38bdf8" },
+        { label: "MAIN MENU", boundsKey: "menuButtonBounds", fill: "rgba(30, 41, 59, 0.75)", stroke: "#94a3b8" }
+    ];
+
+    ctx.font = '700 11.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    for (let i = 0; i < buttons.length; i++) {
+        const b = buttons[i];
+        const bx = startX + i * (btnW + gap);
+        level1State[b.boundsKey] = { x: bx, y: btnY, w: btnW, h: btnH };
+
+        ctx.fillStyle = b.fill;
+        ctx.fillRect(bx, btnY, btnW, btnH);
+        ctx.strokeStyle = b.stroke;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(bx, btnY, btnW, btnH);
+
+        ctx.fillStyle = "#f0f9ff";
+        ctx.fillText(b.label, bx + btnW / 2, btnY + btnH / 2);
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Renders the level completion / victory overlay above the darkness mask.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function updateTerritoryHUD(ctx = engine.ctx) {
+    if (!territoryState.levelCompleted) {
+        return;
+    }
+
+    if (gameState.currentLevel === 1) {
+        showLevel1Complete(ctx);
+        return;
+    }
+
+    if (gameState.currentLevel === 2) {
+        showLevel2Complete(ctx);
+        return;
+    }
+
+    if (gameState.currentLevel === 3) {
+        showLevel3Complete(ctx);
+        return;
+    }
+
+    if (gameState.currentLevel === 4) {
+        showLevel4Complete(ctx);
