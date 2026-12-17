@@ -2847,3 +2847,410 @@ function checkReactorCollision() {
         !canAcceptGameplayInput()
     ) {
         return false;
+    }
+
+    const distance = Math.hypot(player.playerX - plasmaReactor.x, player.playerY - plasmaReactor.y);
+    if (distance > plasmaReactor.dangerRadius) {
+        return false;
+    }
+    return damagePlayer(plasmaReactor, "REACTOR PULSE");
+}
+
+/**
+ * Updates Level 5 reactor, hazard warnings, visibility counters, and victory waves.
+ * @param {number} deltaTime
+ */
+function updateLevel5(deltaTime) {
+    if (gameState.currentLevel !== 5) {
+        return;
+    }
+
+    if (level5State.finalVictory) {
+        level5State.finalVictoryTimer += deltaTime;
+        level5State.victoryWavePhase += deltaTime * 0.8;
+        visibilityState.intensity = level5State.finalVictoryStartDarkness *
+            Math.max(0, 1 - level5State.finalVictoryTimer / 2.4);
+        if (level5State.finalVictoryTimer >= 2.4) {
+            level5State.showFinalMessage = true;
+            visibilityState.darknessEnabled = false;
+            visibilityState.intensity = 0;
+        }
+        return;
+    }
+    if (level5State.showIntro) {
+        return;
+    }
+
+    level5State.overloadPulse += deltaTime * 5;
+    let minDist = Infinity;
+    for (const surge of surges) {
+        if (!surge.active) continue;
+        minDist = Math.min(minDist, Math.hypot(player.playerX - surge.x, player.playerY - surge.y));
+    }
+    const wasSurgeAlertActive = level5State.surgeAlertActive;
+    level5State.nearestSurgeDist = minDist;
+    level5State.surgeAlertActive = minDist <= LEVEL5_CONFIG.surgeAlertRadius;
+    if (!wasSurgeAlertActive && level5State.surgeAlertActive) playSoundEffect("warning");
+
+    let visibleCount = 0;
+    let discoveredCount = 0;
+    for (const row of grid) {
+        for (const cell of row) {
+            if (cell.isCurrentlyVisible) visibleCount++;
+            if (cell.isDiscovered) discoveredCount++;
+        }
+    }
+    level5State.visibleCellCount = visibleCount;
+    level5State.discoveredCellCount = discoveredCount;
+    updatePlasmaReactor(deltaTime);
+    checkReactorCollision();
+}
+
+/**
+ * Draws Level 5's overload border and expanding final-stability energy waves.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawLevel5(ctx = engine.ctx) {
+    if (gameState.currentLevel !== 5) {
+        return;
+    }
+
+    ctx.save();
+    if (level5State.finalVictory) {
+        const maxRadius = Math.hypot(GAME_CONFIG.logicalWidth, GAME_CONFIG.logicalHeight);
+        for (let i = 0; i < 3; i++) {
+            const radius = (level5State.victoryWavePhase * 220 + i * maxRadius / 3) % maxRadius;
+            const alpha = Math.max(0, 0.32 * (1 - radius / maxRadius));
+            ctx.strokeStyle = `rgba(34, 211, 238, ${alpha})`;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(plasmaReactor.x, plasmaReactor.y, radius, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+    } else if (level5State.surgeAlertActive || plasmaReactor.warningActive || plasmaReactor.pulseActive) {
+        const pulse = 0.5 + 0.5 * Math.sin(level5State.overloadPulse * 2);
+        const color = plasmaReactor.pulseActive ? "248, 113, 113" : "249, 115, 22";
+        ctx.strokeStyle = `rgba(${color}, ${0.25 + pulse * 0.3})`;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(GRID_LAYOUT.x - 3, GRID_LAYOUT.y - 3, GRID_LAYOUT.size + 6, GRID_LAYOUT.size + 6);
+    }
+    ctx.restore();
+}
+
+/**
+ * Draws the final-level introduction screen and its start/menu buttons.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function showLevel5Introduction(ctx = engine.ctx) {
+    if (!level5State.showIntro || gameState.currentLevel !== 5) {
+        return;
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(engine.elapsedTime * 3.2);
+    const cx = GAME_CONFIG.logicalWidth / 2;
+    const boxW = 620;
+    const boxH = 446;
+    const boxX = cx - boxW / 2;
+    const boxY = (GAME_CONFIG.logicalHeight - boxH) / 2;
+    ctx.save();
+    ctx.fillStyle = "rgba(1, 4, 13, 0.86)";
+    ctx.fillRect(0, 0, GAME_CONFIG.logicalWidth, GAME_CONFIG.logicalHeight);
+    ctx.fillStyle = "rgba(8, 12, 30, 0.98)";
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+    ctx.strokeStyle = `rgba(34, 211, 238, ${0.65 + pulse * 0.3})`;
+    ctx.shadowColor = "#22d3ee";
+    ctx.shadowBlur = 24;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+    ctx.shadowBlur = 0;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = '700 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#67e8f9";
+    ctx.fillText("LEVEL 05  â€¢  DIFFICULTY: EXTREME", cx, boxY + 31);
+    ctx.font = '700 31px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#f0f9ff";
+    ctx.fillText(LEVEL5_CONFIG.name, cx, boxY + 66);
+
+    ctx.font = '400 12px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillText("You have reached the Plasma Core, the heart of the unstable substation.", cx, boxY + 103);
+    ctx.fillText("Survive reactor energy pulses, avoid electrical surges, navigate darkness", cx, boxY + 123);
+    ctx.fillText("and capture enough territory to stabilize the entire system.", cx, boxY + 143);
+
+    ctx.fillStyle = "rgba(10, 25, 50, 0.92)";
+    ctx.fillRect(boxX + 42, boxY + 164, boxW - 84, 166);
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.4)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(boxX + 42, boxY + 164, boxW - 84, 166);
+    ctx.textAlign = "left";
+    ctx.font = '600 12.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#67e8f9";
+    ctx.fillText("OBJECTIVE: Capture 65% of the grid (260 / 400 cells)", cx - 250, boxY + 187);
+    ctx.fillStyle = "#fdba74";
+    ctx.fillText("HAZARDS: Five fast electrical surges and a rotating spotlight", cx - 250, boxY + 213);
+    ctx.fillStyle = "#c4b5fd";
+    ctx.fillText("VISIBILITY: Darkness, narrow light cone and fog of war", cx - 250, boxY + 239);
+    ctx.fillStyle = "#7dd3fc";
+    ctx.fillText("OBSTACLES: Relays, electrical barriers and damaged conduits", cx - 250, boxY + 265);
+    ctx.fillStyle = "#fca5a5";
+    ctx.fillText("REACTOR: Central core emits warned, dangerous energy pulses", cx - 250, boxY + 291);
+    ctx.fillStyle = "#93c5fd";
+    ctx.fillText("STARTING LIVES: 3", cx - 250, boxY + 315);
+
+    const btnW = 190;
+    const btnH = 42;
+    const gap = 18;
+    const startX = cx - btnW - gap / 2;
+    const menuX = cx + gap / 2;
+    const btnY = boxY + 364;
+    level5State.startButtonBounds = { x: startX, y: btnY, w: btnW, h: btnH };
+    level5State.introMenuButtonBounds = { x: menuX, y: btnY, w: btnW, h: btnH };
+    ctx.fillStyle = `rgba(8, 145, 178, ${0.46 + pulse * 0.2})`;
+    ctx.fillRect(startX, btnY, btnW, btnH);
+    ctx.strokeStyle = "#67e8f9";
+    ctx.lineWidth = 1.8;
+    ctx.strokeRect(startX, btnY, btnW, btnH);
+    ctx.fillStyle = "rgba(30, 41, 59, 0.92)";
+    ctx.fillRect(menuX, btnY, btnW, btnH);
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(menuX, btnY, btnW, btnH);
+    ctx.textAlign = "center";
+    ctx.font = '700 12px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#ecfeff";
+    ctx.fillText("START FINAL LEVEL", startX + btnW / 2, btnY + btnH / 2);
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillText("MAIN MENU", menuX + btnW / 2, btnY + btnH / 2);
+    ctx.restore();
+}
+
+/**
+ * Checks Level 5's 65% (260 cell) completion target.
+ * @returns {boolean}
+ */
+function checkLevel5Completion() {
+    return gameState.currentLevel === 5 && checkLevelCompletion();
+}
+
+/**
+ * Begins the final stabilization animation and persists completed-game progress.
+ * @returns {boolean}
+ */
+function triggerFinalVictory() {
+    if (level5State.finalVictory) {
+        return false;
+    }
+
+    level5State.finalVictory = true;
+    level5State.showFinalMessage = false;
+    level5State.finalVictoryTimer = 0;
+    level5State.finalVictoryStartDarkness = Math.max(visibilityState.intensity, 0.01);
+    level5State.victoryWavePhase = 0;
+    playSoundEffect("victory");
+    level5State.showIntro = false;
+    plasmaReactor.enabled = false;
+    plasmaReactor.pulseActive = false;
+    plasmaReactor.warningActive = false;
+    plasmaReactor.pulseRemaining = 0;
+    surges = [];
+    spotlight.spotlightEnabled = false;
+    visibilityState.darknessEnabled = true;
+    visibilityState.intensity = Math.max(visibilityState.intensity, 0.01);
+    for (const row of grid) {
+        for (const cell of row) {
+            cell.isCurrentlyVisible = true;
+            cell.isDiscovered = true;
+            cell.visibilityState = VISIBILITY_STATES.VISIBLE;
+        }
+    }
+    gameState.completedGame = true;
+    gameState.unlockedLevel = Math.max(gameState.unlockedLevel, 5);
+    gameState.isVictory = true;
+    gameState.gameRunning = true;
+    player.status = "VICTORY";
+    player.isMoving = false;
+    player.playerX = player.targetX;
+    player.playerY = player.targetY;
+    player.startX = player.playerX;
+    player.startY = player.playerY;
+    player.moveProgress = 1;
+    clearInputState();
+    saveGameProgress();
+    showStatusNotice("PLASMA CORE STABILIZED");
+    return true;
+}
+
+/**
+ * Draws the final stabilization sequence and final game completion results.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function showFinalVictoryScreen(ctx = engine.ctx) {
+    if (!level5State.finalVictory) {
+        return;
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(level5State.victoryWavePhase * 2.5);
+    const cx = GRID_LAYOUT.x + GRID_LAYOUT.size / 2;
+    const cy = GRID_LAYOUT.y + GRID_LAYOUT.size / 2;
+    if (!level5State.showFinalMessage) {
+        ctx.save();
+        ctx.fillStyle = `rgba(3, 12, 28, ${0.38 + pulse * 0.18})`;
+        ctx.fillRect(0, 0, GAME_CONFIG.logicalWidth, GAME_CONFIG.logicalHeight);
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = '700 40px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.fillStyle = "#a5f3fc";
+        ctx.shadowColor = "#22d3ee";
+        ctx.shadowBlur = 24;
+        ctx.fillText("PLASMA CORE STABILIZED!", cx, cy);
+        ctx.restore();
+        return;
+    }
+
+    const boxW = 610;
+    const boxH = 410;
+    const boxX = cx - boxW / 2;
+    const boxY = cy - boxH / 2;
+    ctx.save();
+    ctx.fillStyle = "rgba(2, 10, 25, 0.96)";
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+    ctx.strokeStyle = `rgba(34, 211, 238, ${0.7 + pulse * 0.25})`;
+    ctx.shadowColor = "#22d3ee";
+    ctx.shadowBlur = 24;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+    ctx.shadowBlur = 0;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = '700 26px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#a5f3fc";
+    ctx.fillText("PLASMA CORE STABILIZED!", cx, boxY + 34);
+    ctx.font = '700 15px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#ecfeff";
+    ctx.fillText("CONGRATULATIONS!", cx, boxY + 67);
+    ctx.font = '700 14px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillText("YOU COMPLETED CONDUIT PLANIMETER!", cx, boxY + 90);
+    ctx.font = '600 12px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#dbeafe";
+    ctx.fillText(`TOTAL SCORE: ${progressState.totalScore}`, cx, boxY + 128);
+    ctx.fillText(`FINAL TERRITORY: ${territoryState.capturedPercentage.toFixed(1)}%  â€¢  CELLS: ${territoryState.capturedCells} / 400`, cx, boxY + 154);
+    ctx.fillText(`LIVES REMAINING: ${healthState.playerLives} / ${healthState.maxPlayerLives}`, cx, boxY + 180);
+    ctx.font = '700 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#34d399";
+    ctx.fillText("ALL FIVE LEVELS COMPLETED", cx, boxY + 208);
+    ctx.font = '600 9px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#93c5fd";
+    const bestScores = [1, 2, 3, 4, 5].map((level) => `L${level} ${progressState.bestScores[level]}`).join("   â€¢   ");
+    ctx.fillText(`BEST SCORES  ${bestScores}`, cx, boxY + 236);
+
+    const btnW = 170;
+    const btnH = 40;
+    const gap = 20;
+    const startX = cx - btnW - gap / 2;
+    const menuX = cx + gap / 2;
+    const btnY = boxY + 276;
+    level5State.playAgainButtonBounds = { x: startX, y: btnY, w: btnW, h: btnH };
+    level5State.menuButtonBounds = { x: menuX, y: btnY, w: btnW, h: btnH };
+    ctx.fillStyle = "rgba(8, 145, 178, 0.38)";
+    ctx.fillRect(startX, btnY, btnW, btnH);
+    ctx.strokeStyle = "#67e8f9";
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(startX, btnY, btnW, btnH);
+    ctx.fillStyle = "rgba(30, 41, 59, 0.86)";
+    ctx.fillRect(menuX, btnY, btnW, btnH);
+    ctx.strokeStyle = "#94a3b8";
+    ctx.strokeRect(menuX, btnY, btnW, btnH);
+    ctx.font = '700 12px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#ecfeff";
+    ctx.fillText("PLAY AGAIN", startX + btnW / 2, btnY + btnH / 2);
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillText("MAIN MENU", menuX + btnW / 2, btnY + btnH / 2);
+    ctx.restore();
+}
+
+/**
+ * Displays Level 5 surge, reactor, spotlight, visibility, and trace telemetry.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function updateLevel5HUD(ctx = engine.ctx) {
+    if (gameState.currentLevel !== 5 || level5State.showIntro || level5State.finalVictory) {
+        return;
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(level5State.overloadPulse * 2);
+    const angleDeg = Math.round((getSpotlightAngle() * 180) / Math.PI);
+    const spotlightStatus = spotlight.spotlightEnabled ? `SPOTLIGHT ON ${angleDeg}Â°` : "SPOTLIGHT OFF";
+    const mappedPct = Math.round((level5State.discoveredCellCount / territoryState.totalGridCells) * 100);
+    let reactorStatus = `NEXT PULSE ${plasmaReactor.pulseTimer.toFixed(1)}s`;
+    if (plasmaReactor.warningActive) reactorStatus = "âš  REACTOR PULSE IMMINENT";
+    if (plasmaReactor.pulseActive) reactorStatus = "REACTOR PULSE ACTIVE";
+    const warning = level5State.surgeAlertActive || plasmaReactor.warningActive || plasmaReactor.pulseActive;
+
+    ctx.save();
+    drawMetallicPanel(ctx, 220, 53, 840, 22, "rgba(5, 16, 38, 0.96)", "#155e75");
+    ctx.textBaseline = "middle";
+    ctx.font = '600 10.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#67e8f9";
+    ctx.fillText(`LEVEL 05 â€“ PLASMA CORE  â€¢  ${spotlightStatus}`, 232, 64);
+    ctx.textAlign = "center";
+    ctx.fillStyle = plasmaReactor.pulseActive ? "#fdba74" : "#a5f3fc";
+    ctx.fillText(`${reactorStatus}  â€¢  FOG ${mappedPct}%  â€¢  TRACE ${traceState.isTracing ? "ACTIVE" : "READY"}`, 650, 64);
+    ctx.textAlign = "right";
+    ctx.fillStyle = warning ? `rgba(248, 113, 113, ${0.72 + pulse * 0.28})` : "#38bdf8";
+    ctx.fillText(`${surges.length} SURGES  â€¢  ${warning ? "OVERLOAD WARNING" : "SYSTEM UNSTABLE"}`, 1048, 64);
+    ctx.restore();
+}
+
+function clampSetting(value, fallback) {
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.max(0, Math.min(1, number)) : fallback;
+}
+
+/**
+ * Loads validated progress and preferences, while accepting Phase 19 save data.
+ */
+function loadGameProgress() {
+    try {
+        const stored = window.localStorage.getItem(PROGRESS_STORAGE_KEY);
+        if (!stored) return;
+
+        const saved = JSON.parse(stored);
+        if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
+            throw new Error("Saved progress must be an object.");
+        }
+
+        const legacyUnlockedLevel = Number.isInteger(saved.unlockedLevel)
+            ? Math.max(1, Math.min(5, saved.unlockedLevel))
+            : 1;
+        const hasCompletedLevels = Array.isArray(saved.completedLevels);
+        const completed = hasCompletedLevels
+            ? saved.completedLevels.filter((level) => Number.isInteger(level) && level >= 1 && level <= 5)
+            : [];
+        progressState.completedLevels = Array.from(new Set(completed)).sort((a, b) => a - b);
+        if (!hasCompletedLevels) {
+            for (let level = 1; level < legacyUnlockedLevel; level++) {
+                progressState.completedLevels.push(level);
+            }
+        }
+        if (saved.completedGame === true) {
+            progressState.completedLevels = [1, 2, 3, 4, 5];
+        }
+        let derivedUnlockedLevel = 1;
+        while (
+            derivedUnlockedLevel < 5 &&
+            progressState.completedLevels.includes(derivedUnlockedLevel)
+        ) {
+            derivedUnlockedLevel++;
+        }
+        gameState.unlockedLevel = derivedUnlockedLevel;
+        progressState.bestScores = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+        if (saved.bestScores && typeof saved.bestScores === "object") {
+            for (let level = 1; level <= 5; level++) {
+                const score = Number(saved.bestScores[level]);
+                if (Number.isFinite(score) && score >= 0) {
+                    progressState.bestScores[level] = Math.floor(score);
+                }
+            }
+        }
