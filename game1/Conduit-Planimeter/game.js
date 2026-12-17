@@ -1626,3 +1626,410 @@ function configureLevel3Visibility() {
 /**
  * Configures and spawns Level 3 horizontal, vertical, and patrol electrical surges.
  */
+function configureLevel3Surges() {
+    nextSurgeCounter = 1;
+    configureSurgesForLevel(3);
+}
+
+/**
+ * Starts Level 3 gameplay from the introduction screen.
+ */
+function startLevel3() {
+    level3State.showIntro = false;
+    level3State.showComplete = false;
+    gameState.gameRunning = true;
+    gameState.gamePaused = false;
+    gameState.isGameOver = false;
+    gameState.isVictory = false;
+    player.status = "ACTIVE";
+    showStatusNotice("SHADOW GRID ACTIVE");
+}
+
+/**
+ * Restarts Level 3 cleanly (restores 3 lives, resets player, score, captured territory,
+ * spotlight angle, discovered visibility, electrical surges, active traces, and damage timers
+ * while preserving previously unlocked levels).
+ */
+function restartLevel3() {
+    clearInputState();
+    engine.selectedCell = null;
+    engine.invalidCell = null;
+    engine.invalidCellTimer = 0;
+
+    gameState.currentLevel = 3;
+    configureLevel3();
+    level3State.showIntro = false;
+    level3State.showComplete = false;
+    gameState.gameRunning = true;
+    gameState.gamePaused = false;
+    gameState.isGameOver = false;
+    gameState.isVictory = false;
+    player.status = "ACTIVE";
+
+    resizeGrid();
+    showStatusNotice("LEVEL 03 RESTARTED");
+}
+
+/**
+ * Updates Level 3 proximity surge warning and live visibility cell counters.
+ * @param {number} deltaTime
+ */
+function updateLevel3(deltaTime) {
+    if (gameState.currentLevel !== 3 || level3State.showIntro) {
+        return;
+    }
+
+    level3State.shadowPulse += deltaTime * 4.0;
+
+    let minDist = Infinity;
+    for (const surge of surges) {
+        if (!surge.active) {
+            continue;
+        }
+        const d = Math.hypot(player.playerX - surge.x, player.playerY - surge.y);
+        if (d < minDist) {
+            minDist = d;
+        }
+    }
+
+    level3State.nearestSurgeDist = minDist;
+    level3State.surgeAlertActive = minDist <= LEVEL3_CONFIG.surgeAlertRadius;
+
+    let visibleCount = 0;
+    let discoveredCount = 0;
+    for (let r = 0; r < grid.length; r++) {
+        for (let c = 0; c < grid[r].length; c++) {
+            if (grid[r][c].isCurrentlyVisible) {
+                visibleCount++;
+            }
+            if (grid[r][c].isDiscovered) {
+                discoveredCount++;
+            }
+        }
+    }
+    level3State.visibleCellCount = visibleCount;
+    level3State.discoveredCellCount = discoveredCount;
+}
+
+/**
+ * Draws Level 3 dark futuristic substation highlights: visible-only surge waypoint beacons,
+ * illuminated plasma conduit shimmer, and localized electrical warning glow near active surges
+ * without revealing hidden environmental details unfairly.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawLevel3(ctx = engine.ctx) {
+    if (gameState.currentLevel !== 3) {
+        return;
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(level3State.shadowPulse);
+    const sx = spotlight.spotlightPositionX;
+    const sy = spotlight.spotlightPositionY;
+
+    ctx.save();
+
+    // Subtle futuristic azimuth ring around spotlight emitter in the center of the Shadow Grid
+    ctx.strokeStyle = `rgba(34, 211, 238, ${0.12 + pulse * 0.08})`;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 10]);
+    ctx.beginPath();
+    ctx.arc(sx, sy, 28, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Draw patrol endpoint warning beacons ONLY when revealed by spotlight or player aura
+    for (const surge of surges) {
+        if (!surge.active || surge.path.length < 2) {
+            continue;
+        }
+
+        for (const wp of surge.path) {
+            const inSpotlight = isPointInsideSpotlight(wp.x, wp.y);
+            const inAura = Math.hypot(wp.x - player.playerX, wp.y - player.playerY) <= visibilityState.personalRadius;
+            if (inSpotlight || inAura) {
+                ctx.fillStyle = `rgba(249, 115, 22, ${0.42 + pulse * 0.35})`;
+                ctx.beginPath();
+                ctx.arc(wp.x, wp.y, 3.0, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        // Localized electrical static halo at the surge's own position so incoming arcs give a faint cue
+        const surgeInSight =
+            isPointInsideSpotlight(surge.x, surge.y) ||
+            Math.hypot(surge.x - player.playerX, surge.y - player.playerY) <= visibilityState.personalRadius;
+        if (surgeInSight) {
+            ctx.strokeStyle = `rgba(103, 232, 249, ${0.35 + pulse * 0.25})`;
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.arc(surge.x, surge.y, 16 + pulse * 4, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+    }
+
+    // Subtle proximity warning edge flicker around grid when a surge is dangerously close
+    if (level3State.surgeAlertActive && !level3State.showIntro && !gameState.isGameOver) {
+        ctx.strokeStyle = `rgba(249, 115, 22, ${0.28 + pulse * 0.26})`;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(GRID_LAYOUT.x - 2, GRID_LAYOUT.y - 2, GRID_LAYOUT.size + 4, GRID_LAYOUT.size + 4);
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Renders the Level 3 (Shadow Grid) introduction screen above the darkness layer.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function showLevel3Introduction(ctx = engine.ctx) {
+    if (!level3State.showIntro || gameState.currentLevel !== 3) {
+        return;
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(engine.elapsedTime * 3.0);
+    const cx = GAME_CONFIG.logicalWidth / 2;
+    const cy = GAME_CONFIG.logicalHeight / 2;
+    const boxW = 564;
+    const boxH = 362;
+    const boxX = cx - boxW / 2;
+    const boxY = cy - boxH / 2;
+
+    ctx.save();
+
+    ctx.fillStyle = "rgba(2, 5, 14, 0.80)";
+    ctx.fillRect(0, 0, GAME_CONFIG.logicalWidth, GAME_CONFIG.logicalHeight);
+
+    ctx.fillStyle = "rgba(4, 12, 30, 0.97)";
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+    ctx.strokeStyle = `rgba(34, 211, 238, ${0.65 + pulse * 0.25})`;
+    ctx.shadowColor = "rgba(34, 211, 238, 0.78)";
+    ctx.shadowBlur = 22;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+    ctx.shadowBlur = 0;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    ctx.font = '700 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#f97316";
+    ctx.fillText("LEVEL 03  â€¢  DIFFICULTY: HARD", cx, boxY + 32);
+
+    ctx.font = '700 30px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#f0f9ff";
+    ctx.fillText(LEVEL3_CONFIG.name, cx, boxY + 66);
+
+    ctx.font = '400 12.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#bae6fd";
+    ctx.fillText("Enter the Shadow Grid, where rotating spotlights reveal only fragments", cx, boxY + 104);
+    ctx.fillText("of the substation. Navigate darkness, evade surges, and capture territory.", cx, boxY + 124);
+
+    ctx.fillStyle = "rgba(8, 22, 48, 0.88)";
+    ctx.fillRect(boxX + 44, boxY + 148, boxW - 88, 118);
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(boxX + 44, boxY + 148, boxW - 88, 118);
+
+    ctx.font = '600 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#67e8f9";
+    ctx.fillText(`OBJECTIVE: Capture ${LEVEL3_CONFIG.targetPercentage}% of the grid (${LEVEL3_CONFIG.targetCells} / 400 cells)`, cx, boxY + 168);
+
+    ctx.font = '600 12px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#fb923c";
+    ctx.fillText("HAZARDS: Moving electrical surges  â€¢  Rotating spotlight  â€¢  Restricted visibility", cx, boxY + 194);
+
+    ctx.fillStyle = "#7dd3fc";
+    ctx.fillText("Discovered grid areas remain dimly visible under Fog of War", cx, boxY + 218);
+
+    ctx.fillStyle = "#93c5fd";
+    ctx.fillText(`STARTING LIVES: ${LEVEL3_CONFIG.startingLives}`, cx, boxY + 244);
+
+    const btnW = 172;
+    const btnH = 40;
+    const gap = 18;
+    const startX = cx - btnW - gap / 2;
+    const menuX = cx + gap / 2;
+    const btnY = boxY + 292;
+
+    level3State.startButtonBounds = { x: startX, y: btnY, w: btnW, h: btnH };
+    level3State.introMenuButtonBounds = { x: menuX, y: btnY, w: btnW, h: btnH };
+
+    ctx.fillStyle = `rgba(14, 116, 214, ${0.46 + pulse * 0.16})`;
+    ctx.fillRect(startX, btnY, btnW, btnH);
+    ctx.strokeStyle = `rgba(103, 232, 249, ${0.85 + pulse * 0.15})`;
+    ctx.shadowColor = "rgba(34, 211, 238, 0.9)";
+    ctx.shadowBlur = 12;
+    ctx.lineWidth = 1.8;
+    ctx.strokeRect(startX, btnY, btnW, btnH);
+
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "rgba(30, 41, 59, 0.82)";
+    ctx.fillRect(menuX, btnY, btnW, btnH);
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(menuX, btnY, btnW, btnH);
+
+    ctx.font = '700 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#ecfeff";
+    ctx.fillText("START LEVEL", startX + btnW / 2, btnY + btnH / 2);
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillText("MAIN MENU", menuX + btnW / 2, btnY + btnH / 2);
+
+    ctx.restore();
+}
+
+/**
+ * Checks Level 3 (40% = 160 cells) completion condition.
+ * @returns {boolean}
+ */
+function checkLevel3Completion() {
+    if (gameState.currentLevel !== 3) {
+        return false;
+    }
+    return checkLevelCompletion();
+}
+
+/**
+ * Renders the Level 3 Completion Screen above darkness with final score,
+ * captured territory %, captured cell count, remaining lives, and NEXT/REPLAY/MENU buttons.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function showLevel3Complete(ctx = engine.ctx) {
+    const pulse = 0.5 + 0.5 * Math.sin(territoryState.victoryTimer * 4);
+    const cx = GRID_LAYOUT.x + GRID_LAYOUT.size / 2;
+    const cy = GRID_LAYOUT.y + GRID_LAYOUT.size / 2;
+    const boxW = 480;
+    const boxH = 250;
+    const boxX = cx - boxW / 2;
+    const boxY = cy - boxH / 2;
+
+    ctx.save();
+
+    ctx.fillStyle = "rgba(3, 12, 28, 0.95)";
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+
+    ctx.strokeStyle = `rgba(52, 211, 153, ${0.7 + pulse * 0.25})`;
+    ctx.shadowColor = "rgba(52, 211, 153, 0.85)";
+    ctx.shadowBlur = 20;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+    ctx.shadowBlur = 0;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    ctx.font = '700 26px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#6ee7b7";
+    ctx.fillText("LEVEL 03 COMPLETED!", cx, boxY + 40);
+
+    ctx.font = '500 12.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#a7f3d0";
+    ctx.fillText("Shadow Grid stabilized through darkness and rotating searchlights!", cx, boxY + 70);
+
+    ctx.font = '600 14px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#e0f2fe";
+    ctx.fillText(
+        `FINAL SCORE: ${territoryState.currentScore}   â€¢   TERRITORY: ${territoryState.capturedPercentage.toFixed(1)}%`,
+        cx,
+        boxY + 106
+    );
+    ctx.fillStyle = "#67e8f9";
+    ctx.fillText(
+        `CAPTURED CELLS: ${territoryState.capturedCells} / ${territoryState.totalGridCells}   â€¢   LIVES: ${healthState.playerLives} / ${healthState.maxPlayerLives}`,
+        cx,
+        boxY + 132
+    );
+    ctx.font = '600 11.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#34d399";
+    ctx.fillText("LEVEL 4: OVERLOAD SECTOR UNLOCKED", cx, boxY + 156);
+
+    const btnW = 132;
+    const btnH = 36;
+    const gap = 14;
+    const startX = cx - (btnW * 3 + gap * 2) / 2;
+    const btnY = boxY + 186;
+
+    const buttons = [
+        { label: "NEXT LEVEL", boundsKey: "nextButtonBounds", fill: "rgba(16, 185, 129, 0.35)", stroke: "#34d399" },
+        { label: "REPLAY LEVEL", boundsKey: "replayButtonBounds", fill: "rgba(14, 116, 214, 0.35)", stroke: "#38bdf8" },
+        { label: "MAIN MENU", boundsKey: "menuButtonBounds", fill: "rgba(30, 41, 59, 0.75)", stroke: "#94a3b8" }
+    ];
+
+    ctx.font = '700 11.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    for (let i = 0; i < buttons.length; i++) {
+        const b = buttons[i];
+        const bx = startX + i * (btnW + gap);
+        level3State[b.boundsKey] = { x: bx, y: btnY, w: btnW, h: btnH };
+
+        ctx.fillStyle = b.fill;
+        ctx.fillRect(bx, btnY, btnW, btnH);
+        ctx.strokeStyle = b.stroke;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(bx, btnY, btnW, btnH);
+
+        ctx.fillStyle = "#f0f9ff";
+        ctx.fillText(b.label, bx + btnW / 2, btnY + btnH / 2);
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Renders the Level 3 telemetry strip above darkness showing spotlight status,
+ * visibility/fog-of-war status, and electrical surge proximity warnings.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function updateLevel3HUD(ctx = engine.ctx) {
+    if (gameState.currentLevel !== 3 || level3State.showIntro) {
+        return;
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(level3State.shadowPulse * 2);
+    const angleDeg = Math.round((getSpotlightAngle() * 180) / Math.PI);
+    const mappedPct = Math.round((level3State.discoveredCellCount / territoryState.totalGridCells) * 100);
+    const spotStatus = spotlight.spotlightEnabled ? `SPOTLIGHT: ON (${String(angleDeg).padStart(3, "0")}Â°)` : "SPOTLIGHT: OFF";
+    const visStatus = visibilityState.darknessEnabled ? `VISIBILITY: FOG OF WAR (${mappedPct}% MAPPED)` : "VISIBILITY: CLEAR";
+    const surgeStatus = level3State.surgeAlertActive
+        ? "âš  SURGE WARNING â€” PROXIMITY!"
+        : `SURGES: ${surges.length} ACTIVE`;
+
+    ctx.save();
+
+    drawMetallicPanel(ctx, 220, 53, 840, 22, "rgba(7, 16, 36, 0.94)", "#1e3a63");
+
+    ctx.textBaseline = "middle";
+    ctx.font = '600 10.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#67e8f9";
+    ctx.fillText(`LEVEL 03 â€“ SHADOW GRID   â€¢   ${spotStatus}`, 232, 64);
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#93c5fd";
+    ctx.fillText(visStatus, 650, 64);
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = level3State.surgeAlertActive
+        ? `rgba(251, 146, 60, ${0.75 + pulse * 0.25})`
+        : "#38bdf8";
+    ctx.fillText(surgeStatus, 1048, 64);
+
+    ctx.restore();
+}
+
+/**
+ * Initializes Level 4 and displays the Overload Sector introduction.
+ */
+function initializeLevel4() {
+    gameState.currentLevel = 4;
+    uiState.screen = "GAME";
+    setMusicScene("level4");
+    configureLevel4();
+    level1State.showIntro = false;
+    level1State.showComplete = false;
+    level2State.showIntro = false;
+    level2State.showComplete = false;
+    level3State.showIntro = false;
+    level3State.showComplete = false;
+    level4State.showIntro = true;
+    level4State.showComplete = false;
