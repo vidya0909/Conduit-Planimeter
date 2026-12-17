@@ -8138,3 +8138,410 @@ function drawBackground(ctx = engine.ctx) {
     const tx = GRID_LAYOUT.x - trenchPad;
     const ty = GRID_LAYOUT.y - trenchPad;
     const tSize = GRID_LAYOUT.size + trenchPad * 2;
+
+    ctx.fillStyle = "#030814";
+    ctx.fillRect(tx, ty, tSize, tSize);
+
+    // Trench floor grating ribs along left and right relay channels
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.09)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let gy = ty + 8; gy < ty + tSize; gy += 12) {
+        ctx.moveTo(tx + 4, gy);
+        ctx.lineTo(GRID_LAYOUT.x - 4, gy);
+        ctx.moveTo(GRID_LAYOUT.x + GRID_LAYOUT.size + 4, gy);
+        ctx.lineTo(tx + tSize - 4, gy);
+    }
+    ctx.stroke();
+
+    // Metallic perimeter trench border
+    ctx.strokeStyle = "#1b365d";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(tx, ty, tSize, tSize);
+    ctx.restore();
+
+    drawSubstationWalls(ctx);
+}
+
+/**
+ * Draws large industrial metallic perimeter walls, bulkhead ribbing,
+ * reserved HUD bays, and structural support pillars.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawSubstationWalls(ctx = engine.ctx) {
+    const { logicalWidth: w, logicalHeight: h } = GAME_CONFIG;
+
+    ctx.save();
+
+    // Metallic underground bulkhead walls (top, bottom, left, right)
+    ctx.fillStyle = "rgba(9, 19, 37, 0.92)";
+    ctx.fillRect(0, 0, w, 54);          // Top wall / reserved HUD strip
+    ctx.fillRect(0, h - 42, w, 42);     // Bottom wall / reserved status strip
+    ctx.fillRect(0, 54, 48, h - 96);    // Left bulkhead
+    ctx.fillRect(w - 48, 54, 48, h - 96); // Right bulkhead
+
+    // Ribbed industrial armor plating along left and right walls
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.09)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let wy = 72; wy < h - 54; wy += 36) {
+        ctx.moveTo(6, wy);
+        ctx.lineTo(42, wy);
+        ctx.moveTo(w - 42, wy);
+        ctx.lineTo(w - 6, wy);
+    }
+    ctx.stroke();
+
+    // Outer perimeter frame & inner beveled bulkhead trim
+    ctx.strokeStyle = "rgba(28, 54, 93, 0.55)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+
+    ctx.strokeStyle = "#224270";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(48, 54, w - 96, h - 96);
+
+    // Top & bottom HUD bay housings (widened to accommodate full territory & scoring HUD)
+    drawMetallicPanel(ctx, 220, 5, 840, 44, "#0d1b33", "#1e3a63");
+    drawMetallicPanel(ctx, 220, h - 42, 840, 38, "#0d1b33", "#1e3a63");
+
+    // Subtle corner bracket accents framing the top HUD housing
+    ctx.fillStyle = "rgba(56, 189, 248, 0.28)";
+    ctx.fillRect(226, 9, 14, 2);
+    ctx.fillRect(1040, 9, 14, 2);
+    ctx.fillRect(226, 43, 14, 2);
+    ctx.fillRect(1040, 43, 14, 2);
+
+    // Industrial structural support pillars at wall corners & trench wings
+    for (const pillar of SUPPORT_PILLARS) {
+        drawMetallicPanel(ctx, pillar.x, pillar.y, pillar.w, pillar.h, "#112442", "#294f82");
+        ctx.fillStyle = "rgba(56, 189, 248, 0.16)";
+        ctx.fillRect(pillar.x + 5, pillar.y + 6, pillar.w - 10, 4);
+        ctx.fillRect(pillar.x + 5, pillar.y + pillar.h - 10, pillar.w - 10, 4);
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Orchestrates all substation machinery, control terminals, industrial details,
+ * and warning light indicators positioned safely outside the playable grid.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawIndustrialPanels(ctx = engine.ctx) {
+    drawPowerGenerators(ctx);
+    drawRelayMachines(ctx);
+    drawControlTerminals(ctx);
+    drawIndustrialDetails(ctx);
+    drawWarningLights(ctx);
+}
+
+/**
+ * Draws the four plasma energy generators with glowing cyan cores,
+ * containment rings, and power switch indicators.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawPowerGenerators(ctx = engine.ctx) {
+    const t = engine.elapsedTime;
+
+    ctx.save();
+    for (const gen of POWER_GENERATORS) {
+        const pulse = 0.5 + 0.5 * Math.sin(t * 2.2 + gen.phase);
+
+        // Outer metallic generator housing
+        drawMetallicPanel(ctx, gen.x, gen.y, gen.w, gen.h, "#0a172d", "#21426e");
+
+        // Recessed plasma chamber window
+        const chamberX = gen.x + 14;
+        const chamberY = gen.y + 18;
+        const chamberW = gen.w - 44;
+        const chamberH = gen.h - 36;
+
+        ctx.fillStyle = "#030b18";
+        ctx.fillRect(chamberX, chamberY, chamberW, chamberH);
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.32)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(chamberX, chamberY, chamberW, chamberH);
+
+        // Glowing central plasma energy cylinder
+        const coreX = chamberX + chamberW / 2;
+        const coreY = chamberY + chamberH / 2;
+        const coreGrad = ctx.createRadialGradient(coreX, coreY, 4, coreX, coreY, 36);
+        coreGrad.addColorStop(0, `rgba(186, 245, 255, ${0.7 + pulse * 0.25})`);
+        coreGrad.addColorStop(0.45, `rgba(34, 211, 238, ${0.38 + pulse * 0.2})`);
+        coreGrad.addColorStop(1, "rgba(14, 116, 214, 0)");
+
+        ctx.fillStyle = coreGrad;
+        ctx.fillRect(chamberX + 2, chamberY + 2, chamberW - 4, chamberH - 4);
+
+        // Magnetic containment rings around the core
+        ctx.strokeStyle = `rgba(103, 232, 249, ${0.45 + pulse * 0.35})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(coreX, coreY, 18, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(chamberX + 10, coreY - 26);
+        ctx.lineTo(chamberX + chamberW - 10, coreY - 26);
+        ctx.moveTo(chamberX + 10, coreY + 26);
+        ctx.lineTo(chamberX + chamberW - 10, coreY + 26);
+        ctx.stroke();
+
+        // Side breaker status LEDs
+        const ledX = gen.x + gen.w - 18;
+        for (let i = 0; i < 3; i++) {
+            ctx.fillStyle = i === 0
+                ? `rgba(34, 211, 238, ${0.65 + pulse * 0.35})`
+                : "rgba(56, 189, 248, 0.35)";
+            ctx.beginPath();
+            ctx.arc(ledX, gen.y + 32 + i * 24, 3, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+    ctx.restore();
+}
+
+/**
+ * Draws high-voltage electrical relay machines and power distribution units
+ * with induction coils, switches, and status indicators.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawRelayMachines(ctx = engine.ctx) {
+    const t = engine.elapsedTime;
+
+    ctx.save();
+    for (const relay of RELAY_MACHINES) {
+        const pulse = 0.5 + 0.5 * Math.sin(t * 2.6 + relay.phase);
+
+        drawMetallicPanel(ctx, relay.x, relay.y, relay.w, relay.h, "#0b182e", "#1e3c66");
+
+        // Three high-voltage induction transformer coils
+        const coilW = 22;
+        const coilH = relay.h - 34;
+        const startX = relay.x + 14;
+        const coilY = relay.y + 20;
+
+        for (let i = 0; i < 3; i++) {
+            const cx = startX + i * 32;
+            const grad = ctx.createLinearGradient(cx, coilY, cx + coilW, coilY);
+            grad.addColorStop(0, "#0f2240");
+            grad.addColorStop(0.5, "#1b3a68");
+            grad.addColorStop(1, "#0b182d");
+
+            ctx.fillStyle = grad;
+            ctx.fillRect(cx, coilY, coilW, coilH);
+            ctx.strokeStyle = "#295287";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(cx, coilY, coilW, coilH);
+
+            // Glowing cyan relay ring
+            ctx.fillStyle = `rgba(56, 189, 248, ${0.42 + pulse * 0.35})`;
+            ctx.fillRect(cx + 3, coilY + coilH * 0.48, coilW - 6, 3);
+        }
+
+        // Top power switch bar
+        ctx.fillStyle = "#162d4e";
+        ctx.fillRect(relay.x + 14, relay.y + 7, relay.w - 28, 7);
+        ctx.fillStyle = `rgba(34, 211, 238, ${0.5 + pulse * 0.4})`;
+        ctx.fillRect(relay.x + 18, relay.y + 9, 18, 3);
+    }
+    ctx.restore();
+}
+
+/**
+ * Draws relay control terminals featuring voltage monitoring screens,
+ * animated waveforms, digital telemetry bars, power switches, and status LEDs.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawControlTerminals(ctx = engine.ctx) {
+    const t = engine.elapsedTime;
+
+    ctx.save();
+    for (const term of CONTROL_TERMINALS) {
+        drawMetallicPanel(ctx, term.x, term.y, term.w, term.h, "#0a172b", "#20406a");
+
+        const sx = term.x + 10;
+        const sy = term.y + 12;
+        const sw = term.w - 20;
+        const sh = term.h - 54;
+
+        // Recessed digital monitor screen
+        ctx.fillStyle = "#030b18";
+        ctx.fillRect(sx, sy, sw, sh);
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.38)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(sx, sy, sw, sh);
+
+        // Digital header label
+        ctx.fillStyle = "rgba(125, 211, 252, 0.85)";
+        ctx.font = '600 9px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText(term.label, sx + 7, sy + 6);
+
+        // Animated voltage monitoring oscilloscope waveform
+        const waveY = sy + 34;
+        ctx.strokeStyle = "rgba(34, 211, 238, 0.82)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        for (let wx = 0; wx <= sw - 14; wx += 4) {
+            const sample = Math.sin(t * 5.0 + term.phase + wx * 0.16) * 7;
+            const px = sx + 7 + wx;
+            const py = waveY + sample;
+            if (wx === 0) {
+                ctx.moveTo(px, py);
+            } else {
+                ctx.lineTo(px, py);
+            }
+        }
+        ctx.stroke();
+
+        // Digital telemetry bar readouts below waveform
+        for (let i = 0; i < 4; i++) {
+            const ratio = 0.35 + 0.55 * (0.5 + 0.5 * Math.sin(t * 2.1 + term.phase + i * 0.95));
+            const by = sy + 56 + i * 14;
+            ctx.fillStyle = "rgba(34, 211, 238, 0.2)";
+            ctx.fillRect(sx + 7, by, sw - 14, 6);
+            ctx.fillStyle = "rgba(56, 189, 248, 0.78)";
+            ctx.fillRect(sx + 7, by, (sw - 14) * ratio, 6);
+        }
+
+        // Physical power switches & status indicator lights at console base
+        for (let i = 0; i < 3; i++) {
+            const bx = term.x + 18 + i * 32;
+            const by = term.y + term.h - 30;
+            ctx.fillStyle = "#162c4a";
+            ctx.fillRect(bx, by, 22, 12);
+            ctx.strokeStyle = "#2b4f82";
+            ctx.strokeRect(bx, by, 22, 12);
+
+            const blink = 0.5 + 0.5 * Math.sin(t * 3.0 + term.phase + i * 1.1);
+            ctx.fillStyle = i === 2
+                ? `rgba(249, 115, 22, ${0.45 + blink * 0.45})`
+                : `rgba(56, 189, 248, ${0.45 + blink * 0.45})`;
+            ctx.beginPath();
+            ctx.arc(bx + 11, by + 18, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+    ctx.restore();
+}
+
+/**
+ * Draws industrial maintenance panels, ventilation grilles, metal floor borders,
+ * bolts, subtle hazard warning stripes, and secondary cable connections.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawIndustrialDetails(ctx = engine.ctx) {
+    ctx.save();
+
+    // Secondary insulated power cable connections
+    ctx.strokeStyle = "#132947";
+    ctx.lineWidth = 4;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (const cable of CABLE_ROUTES) {
+        tracePolyline(ctx, cable);
+        ctx.stroke();
+    }
+
+    // Metal floor borders framing left and right substation equipment bays
+    ctx.strokeStyle = "rgba(41, 79, 130, 0.45)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(54, 64, 286, 594);
+    ctx.strokeRect(940, 64, 286, 594);
+
+    // Maintenance panels with ventilation louvers and corner bolts
+    for (const panel of MAINTENANCE_PANELS) {
+        drawMetallicPanel(ctx, panel.x, panel.y, panel.w, panel.h, "#0b192f", "#1e3a63");
+
+        // Ventilation louver slats
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.18)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (let vy = panel.y + 24; vy <= panel.y + panel.h - 32; vy += 10) {
+            ctx.moveTo(panel.x + 16, vy);
+            ctx.lineTo(panel.x + panel.w - 16, vy);
+        }
+        ctx.stroke();
+
+        // Subtle orange/navy hazard warning stripe trim at bottom of maintenance bay
+        const stripeY = panel.y + panel.h - 18;
+        ctx.fillStyle = "rgba(249, 115, 22, 0.32)";
+        for (let sx = panel.x + 12; sx < panel.x + panel.w - 18; sx += 14) {
+            ctx.fillRect(sx, stripeY, 7, 5);
+        }
+
+        // Corner mechanical bolts
+        ctx.fillStyle = "rgba(148, 197, 255, 0.35)";
+        const bx1 = panel.x + 6;
+        const bx2 = panel.x + panel.w - 8;
+        const by1 = panel.y + 6;
+        const by2 = panel.y + panel.h - 8;
+        ctx.fillRect(bx1, by1, 2, 2);
+        ctx.fillRect(bx2, by1, 2, 2);
+        ctx.fillRect(bx1, by2, 2, 2);
+        ctx.fillRect(bx2, by2, 2, 2);
+    }
+
+    // Wall ventilation grilles on top & bottom bulkheads
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.14)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let vx = 140; vx <= 280; vx += 10) {
+        ctx.moveTo(vx, 18);
+        ctx.lineTo(vx, 36);
+        ctx.moveTo(vx + 840, 18);
+        ctx.lineTo(vx + 840, 36);
+    }
+    ctx.stroke();
+
+    ctx.restore();
+}
+
+/**
+ * Draws gently animated orange and cyan warning lights across bulkheads and trench corners.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawWarningLights(ctx = engine.ctx) {
+    const t = engine.elapsedTime;
+
+    ctx.save();
+    for (const light of WARNING_LIGHTS) {
+        const glow = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * 2.2 + light.phase));
+        ctx.shadowColor = `rgba(${light.color}, ${glow * 0.9})`;
+        ctx.shadowBlur = 11;
+        ctx.fillStyle = `rgba(${light.color}, ${0.38 + glow * 0.55})`;
+        ctx.beginPath();
+        ctx.arc(light.x, light.y, light.radius, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    ctx.restore();
+}
+
+/**
+ * Draws glowing cyan plasma pipes, energy distribution channels,
+ * animated flowing energy pulses, power junctions, and small electrical sparks.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawPlasmaPipes(ctx = engine.ctx) {
+    const flowOffset = -(engine.elapsedTime * 62);
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    for (const route of CONDUIT_ROUTES) {
+        // 1. Outer metallic conduit casing
+        tracePolyline(ctx, route);
+        ctx.strokeStyle = "#162d4e";
+        ctx.lineWidth = 9;
+        ctx.stroke();
+
+        // 2. Recessed dark plasma channel
+        tracePolyline(ctx, route);
+        ctx.strokeStyle = "#040d1c";
+        ctx.lineWidth = 5;
