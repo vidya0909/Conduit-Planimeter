@@ -4475,3 +4475,410 @@ function checkTraceClosure(nextRow, nextCol) {
  * @returns {{ valid: boolean, isClosing: boolean, reason: string }}
  */
 function validateTracePath(nextRow, nextCol) {
+    if (!traceState.isTracing) {
+        return { valid: true, isClosing: false, reason: "" };
+    }
+
+    // Enforce cardinal adjacency (no diagonal tracing)
+    const dr = Math.abs(nextRow - player.playerRow);
+    const dc = Math.abs(nextCol - player.playerCol);
+    if (dr + dc !== 1) {
+        return { valid: false, isClosing: false, reason: "CARDINAL MOVEMENT ONLY" };
+    }
+
+    // Check grid boundaries
+    if (
+        nextRow < 0 ||
+        nextRow >= GRID_LAYOUT.rows ||
+        nextCol < 0 ||
+        nextCol >= GRID_LAYOUT.cols
+    ) {
+        return { valid: false, isClosing: false, reason: "GRID BOUNDARY REACHED" };
+    }
+
+    // Check closure back to starting point or captured boundary
+    if (checkTraceClosure(nextRow, nextCol)) {
+        if (traceState.path.length >= traceState.minLoopLength) {
+            return { valid: true, isClosing: true, reason: "LOOP CLOSED" };
+        }
+        return { valid: false, isClosing: false, reason: "INCOMPLETE PATH â€” NEED 4+ CELLS" };
+    }
+
+    // Prevent self-intersection with already traced cells
+    if (isCellInTracePath(nextRow, nextCol)) {
+        return { valid: false, isClosing: false, reason: "SELF-INTERSECTION BLOCKED" };
+    }
+
+    return { valid: true, isClosing: false, reason: "" };
+}
+
+/**
+ * Resets stored polygon area calculation display state.
+ */
+function resetAreaState() {
+    areaState.area = 0;
+    areaState.animatedArea = 0;
+    areaState.perimeter = 0;
+    areaState.vertexCount = 0;
+    areaState.percentage = 0;
+    areaState.status = "READY";
+    areaState.vertices = [];
+    areaState.previewTimer = 0;
+    gameState.lastCalculatedArea = null;
+}
+
+/**
+ * Normalizes a coordinate object into { x, y, row, col, screenX, screenY }.
+ * @param {object} pt
+ * @returns {object}
+ */
+function normalizePolygonPoint(pt) {
+    const x = pt.x !== undefined && pt.col === undefined ? pt.x : (pt.col !== undefined ? pt.col : pt.x);
+    const y = pt.y !== undefined && pt.row === undefined ? pt.y : (pt.row !== undefined ? pt.row : pt.y);
+    const col = pt.col !== undefined ? pt.col : x;
+    const row = pt.row !== undefined ? pt.row : y;
+    const cell = grid[row] && grid[row][col];
+
+    return {
+        x,
+        y,
+        row,
+        col,
+        screenX: cell ? cell.x + cell.width / 2 : GRID_LAYOUT.x + (col + 0.5) * GRID_LAYOUT.cellSize,
+        screenY: cell ? cell.y + cell.height / 2 : GRID_LAYOUT.y + (row + 0.5) * GRID_LAYOUT.cellSize
+    };
+}
+
+/**
+ * Converts an ordered array of grid coordinates into simplified polygon vertices,
+ * stripping duplicate closing/consecutive points and collinear intermediates.
+ * @param {Array<object>} path
+ * @returns {Array<object>}
+ */
+function getPolygonVertices(path) {
+    if (!Array.isArray(path) || path.length === 0) {
+        return [];
+    }
+
+    // 1. Normalize and strip consecutive duplicates
+    const raw = [];
+    for (const pt of path) {
+        const norm = normalizePolygonPoint(pt);
+        const prev = raw[raw.length - 1];
+        if (!prev || prev.x !== norm.x || prev.y !== norm.y) {
+            raw.push(norm);
+        }
+    }
+
+    // 2. Remove closing duplicate if last point equals first point
+    if (raw.length > 1 && raw[raw.length - 1].x === raw[0].x && raw[raw.length - 1].y === raw[0].y) {
+        raw.pop();
+    }
+
+    if (raw.length < 3) {
+        return raw;
+    }
+
+    // 3. Simplify collinear vertices while keeping corners intact
+    const vertices = [];
+    const n = raw.length;
+    for (let i = 0; i < n; i++) {
+        const prev = raw[(i - 1 + n) % n];
+        const curr = raw[i];
+        const next = raw[(i + 1) % n];
+
+        const dx1 = curr.x - prev.x;
+        const dy1 = curr.y - prev.y;
+        const dx2 = next.x - curr.x;
+        const dy2 = next.y - curr.y;
+
+        const cross = dx1 * dy2 - dy1 * dx2;
+        const dot = dx1 * dx2 + dy1 * dy2;
+
+        // Keep vertex if it turns (cross !== 0) or reverses back on itself (dot <= 0)
+        if (cross !== 0 || dot <= 0) {
+            vertices.push(curr);
+        }
+    }
+
+    return vertices;
+}
+
+/**
+ * Computes exact polygon area using the Shoelace Formula:
+ * Area = 1/2 * |sum(x[i] * y[i+1] - x[i+1] * y[i])|
+ * @param {Array<object>} vertices
+ * @returns {number} Exact area in grid-cell units.
+ */
+function calculatePolygonArea(vertices) {
+    if (!Array.isArray(vertices) || vertices.length < 3) {
+        return 0;
+    }
+
+    const pts = vertices.map((v) =>
+        v.col !== undefined && v.row !== undefined
+            ? { x: v.col, y: v.row }
+            : { x: v.x, y: v.y }
+    );
+
+    // Strip trailing duplicate if closed
+    if (
+        pts.length > 1 &&
+        pts[pts.length - 1].x === pts[0].x &&
+        pts[pts.length - 1].y === pts[0].y
+    ) {
+        pts.pop();
+    }
+
+    if (pts.length < 3) {
+        return 0;
+    }
+
+    let shoelaceSum = 0;
+    const n = pts.length;
+    for (let i = 0; i < n; i++) {
+        const curr = pts[i];
+        const next = pts[(i + 1) % n];
+        shoelaceSum += curr.x * next.y - next.x * curr.y;
+    }
+
+    // Avoid floating-point drift on integer grid coordinates
+    return Math.round(Math.abs(shoelaceSum) * 500) / 1000;
+}
+
+/**
+ * Calculates total perimeter of the polygon in grid units.
+ * @param {Array<object>} vertices
+ * @returns {number}
+ */
+function calculatePolygonPerimeter(vertices) {
+    if (!Array.isArray(vertices) || vertices.length < 2) {
+        return 0;
+    }
+
+    let perimeter = 0;
+    const n = vertices.length;
+    for (let i = 0; i < n; i++) {
+        const curr = vertices[i];
+        const next = vertices[(i + 1) % n];
+        const cx = curr.col !== undefined ? curr.col : curr.x;
+        const cy = curr.row !== undefined ? curr.row : curr.y;
+        const nx = next.col !== undefined ? next.col : next.x;
+        const ny = next.row !== undefined ? next.row : next.y;
+        perimeter += Math.hypot(nx - cx, ny - cy);
+    }
+
+    return Math.round(perimeter * 1000) / 1000;
+}
+
+/**
+ * Calculates the enclosed area as a percentage of the total 20x20 grid area.
+ * @param {number} area
+ * @returns {number}
+ */
+function calculateGridPercentage(area) {
+    const totalArea = GRID_LAYOUT.rows * GRID_LAYOUT.cols;
+    if (totalArea <= 0 || area <= 0) {
+        return 0;
+    }
+    const pct = (area / totalArea) * 100;
+    return Math.min(100, Math.round(pct * 100) / 100);
+}
+
+/**
+ * Helper: orientation / 2D cross product of (b - a) x (c - a).
+ */
+function crossOrientation(a, b, c) {
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+/**
+ * Helper: checks if point q lies on closed segment [p, r].
+ */
+function isPointOnSegment(p, q, r) {
+    return (
+        q.x <= Math.max(p.x, r.x) &&
+        q.x >= Math.min(p.x, r.x) &&
+        q.y <= Math.max(p.y, r.y) &&
+        q.y >= Math.min(p.y, r.y)
+    );
+}
+
+/**
+ * Helper: checks whether segments AB and CD intersect.
+ */
+function segmentsIntersect(a, b, c, d) {
+    const o1 = crossOrientation(a, b, c);
+    const o2 = crossOrientation(a, b, d);
+    const o3 = crossOrientation(c, d, a);
+    const o4 = crossOrientation(c, d, b);
+
+    if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) {
+        return true;
+    }
+
+    if (o1 === 0 && isPointOnSegment(a, c, b)) return true;
+    if (o2 === 0 && isPointOnSegment(a, d, b)) return true;
+    if (o3 === 0 && isPointOnSegment(c, a, d)) return true;
+    if (o4 === 0 && isPointOnSegment(c, b, d)) return true;
+
+    return false;
+}
+
+/**
+ * Checks whether a polygon contains duplicate vertices, fold-backs,
+ * or self-intersecting edges.
+ * @param {Array<object>} vertices
+ * @returns {boolean} True if self-intersecting or invalid overlap exists.
+ */
+function checkPolygonIntersection(vertices) {
+    if (!Array.isArray(vertices) || vertices.length < 3) {
+        return false;
+    }
+
+    const pts = vertices.map((v) => ({
+        x: v.col !== undefined ? v.col : v.x,
+        y: v.row !== undefined ? v.row : v.y
+    }));
+
+    const n = pts.length;
+
+    // 1. Check duplicate vertices
+    for (let i = 0; i < n; i++) {
+        for (let j = i + 1; j < n; j++) {
+            if (pts[i].x === pts[j].x && pts[i].y === pts[j].y) {
+                return true;
+            }
+        }
+    }
+
+    // 2. Check consecutive edges for 180-degree collinear fold-back
+    for (let i = 0; i < n; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % n];
+        const c = pts[(i + 2) % n];
+        if (crossOrientation(a, b, c) === 0) {
+            const dot = (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y);
+            if (dot < 0) {
+                return true;
+            }
+        }
+    }
+
+    // 3. Check all non-adjacent edge pairs for intersection
+    for (let i = 0; i < n; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % n];
+
+        for (let j = i + 2; j < n; j++) {
+            // Skip wrap-around adjacent pair (edge n-1 and edge 0)
+            if (i === 0 && j === n - 1) {
+                continue;
+            }
+            const c = pts[j];
+            const d = pts[(j + 1) % n];
+            if (segmentsIntersect(a, b, c, d)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Validates polygon vertex count, non-self-intersection, and non-zero area.
+ * @param {Array<object>} vertices
+ * @returns {{ valid: boolean, reason: string }}
+ */
+function validatePolygon(vertices) {
+    if (!Array.isArray(vertices) || vertices.length < 3) {
+        return { valid: false, reason: "INVALID POLYGON (< 3 VERTICES)" };
+    }
+
+    if (checkPolygonIntersection(vertices)) {
+        return { valid: false, reason: "SELF-INTERSECTING POLYGON REJECTED" };
+    }
+
+    const area = calculatePolygonArea(vertices);
+    if (area <= 0) {
+        return { valid: false, reason: "ZERO-AREA POLYGON REJECTED" };
+    }
+
+    return { valid: true, reason: "AREA CALCULATED" };
+}
+
+/**
+ * Stores calculated polygon area telemetry for HUD display and preview rendering,
+ * keeping the data ready for the next territory capture phase.
+ * @param {object} result
+ */
+function displayAreaResult(result) {
+    areaState.area = result.area;
+    areaState.animatedArea = 0;
+    areaState.perimeter = result.perimeter;
+    areaState.vertexCount = result.vertexCount;
+    areaState.percentage = result.percentage;
+    areaState.status = result.valid ? "SUCCESS" : "INVALID";
+    areaState.vertices = result.vertices || [];
+    areaState.previewTimer = result.valid ? areaState.previewDuration : 0;
+
+    if (areaState.vertices.length > 0) {
+        let sumX = 0;
+        let sumY = 0;
+        for (const v of areaState.vertices) {
+            sumX += v.screenX;
+            sumY += v.screenY;
+        }
+        areaState.centerX = sumX / areaState.vertices.length;
+        areaState.centerY = sumY / areaState.vertices.length;
+    }
+
+    gameState.lastCalculatedArea = result.valid ? { ...result } : null;
+}
+
+/**
+ * Finds the shortest orthogonal path along existing captured cells from a closing
+ * captured cell back to the trace starting cell so open arcs anchored on captured
+ * territory form clean closed polygons.
+ * @param {{row: number, col: number}} fromCell
+ * @param {{row: number, col: number}} toCell
+ * @returns {Array<{row: number, col: number}>|null}
+ */
+function findCapturedBoundaryBridge(fromCell, toCell) {
+    if (fromCell.row === toCell.row && fromCell.col === toCell.col) {
+        return [];
+    }
+
+    const queue = [{ row: fromCell.row, col: fromCell.col }];
+    const visited = new Set([`${fromCell.row},${fromCell.col}`]);
+    const parent = new Map();
+    const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+
+    while (queue.length > 0) {
+        const curr = queue.shift();
+        if (curr.row === toCell.row && curr.col === toCell.col) {
+            const bridge = [];
+            let key = `${toCell.row},${toCell.col}`;
+            while (key !== `${fromCell.row},${fromCell.col}`) {
+                const [r, c] = key.split(",").map(Number);
+                if (r !== toCell.row || c !== toCell.col) {
+                    bridge.unshift({ row: r, col: c });
+                }
+                key = parent.get(key);
+            }
+            return bridge;
+        }
+
+        for (const [dr, dc] of dirs) {
+            const nr = curr.row + dr;
+            const nc = curr.col + dc;
+            const key = `${nr},${nc}`;
+            if (
+                nr < 0 || nr >= GRID_LAYOUT.rows ||
+                nc < 0 || nc >= GRID_LAYOUT.cols ||
+                visited.has(key)
+            ) {
+                continue;
+            }
+            const nCell = grid[nr][nc];
