@@ -9766,3 +9766,395 @@ function updateTerritoryHUD(ctx = engine.ctx) {
 
     if (gameState.currentLevel === 4) {
         showLevel4Complete(ctx);
+        return;
+    }
+
+    if (gameState.currentLevel === 5) {
+        showFinalVictoryScreen(ctx);
+        return;
+    }
+
+    ctx.save();
+    const pulse = 0.5 + 0.5 * Math.sin(territoryState.victoryTimer * 4);
+    const cx = GRID_LAYOUT.x + GRID_LAYOUT.size / 2;
+    const cy = GRID_LAYOUT.y + GRID_LAYOUT.size / 2;
+
+    ctx.fillStyle = "rgba(3, 12, 28, 0.88)";
+    ctx.fillRect(cx - 210, cy - 76, 420, 152);
+
+    ctx.strokeStyle = `rgba(52, 211, 153, ${0.65 + pulse * 0.3})`;
+    ctx.shadowColor = "rgba(52, 211, 153, 0.85)";
+    ctx.shadowBlur = 18;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(cx - 210, cy - 76, 420, 152);
+
+    ctx.shadowBlur = 0;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = '700 24px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#6ee7b7";
+    ctx.fillText(`SECTOR LEVEL ${gameState.currentLevel} CLEARED`, cx, cy - 38);
+
+    ctx.font = '600 14px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#e0f2fe";
+    ctx.fillText(
+        `TERRITORY: ${territoryState.capturedPercentage.toFixed(1)}% / ${getLevelTarget(gameState.currentLevel)}%   â€¢   SCORE: ${territoryState.currentScore}`,
+        cx,
+        cy - 2
+    );
+
+    ctx.font = '600 12px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#67e8f9";
+    const nextPrompt = gameState.currentLevel < 5
+        ? "PRESS ENTER OR N FOR NEXT LEVEL  â€¢  R TO REPLAY"
+        : "ALL SECTORS CONQUERED  â€¢  PRESS R TO REPLAY";
+    ctx.fillText(nextPrompt, cx, cy + 36);
+
+    ctx.restore();
+}
+
+/**
+ * Displays player, tracing, territory capture, and scoring telemetry inside
+ * the top and bottom HUD bays.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawPlayerHUD(ctx = engine.ctx) {
+    const row1Y = 18;
+    const row2Y = 36;
+    const rowText = String(player.playerRow).padStart(2, "0");
+    const colText = String(player.playerCol).padStart(2, "0");
+    const dirText = player.playerDirection;
+    const targetPct = getLevelTarget(gameState.currentLevel);
+    const animPct = territoryState.animatedPercentage.toFixed(1);
+
+    let inputStatus = "ACTIVE";
+    let statusColor = "#34d399";
+    let statusGlow = "rgba(52, 211, 153, 0.85)";
+
+    if (level1State.showIntro || level2State.showIntro || level3State.showIntro || level4State.showIntro || level5State.showIntro) {
+        inputStatus = "STANDBY";
+        statusColor = "#38bdf8";
+        statusGlow = "rgba(56, 189, 248, 0.85)";
+    } else if (gameState.gamePaused) {
+        inputStatus = "PAUSED";
+        statusColor = "#fbbf24";
+        statusGlow = "rgba(251, 191, 36, 0.85)";
+    } else if (territoryState.levelCompleted || gameState.isVictory) {
+        inputStatus = "VICTORY";
+        statusColor = "#34d399";
+        statusGlow = "rgba(52, 211, 153, 0.9)";
+    } else if (gameState.isGameOver || !gameState.gameRunning) {
+        inputStatus = "LOCKED";
+        statusColor = "#f87171";
+        statusGlow = "rgba(248, 113, 113, 0.85)";
+    }
+
+    ctx.save();
+
+    // Draw crisp top & bottom HUD bay housings above the darkness overlay
+    drawMetallicPanel(ctx, 220, 5, 840, 44, "rgba(10, 22, 44, 0.94)", "#1e3a63");
+    drawMetallicPanel(ctx, 220, GAME_CONFIG.logicalHeight - 42, 840, 38, "rgba(10, 22, 44, 0.94)", "#1e3a63");
+    ctx.fillStyle = "rgba(56, 189, 248, 0.35)";
+    ctx.fillRect(226, 9, 14, 2);
+    ctx.fillRect(1040, 9, 14, 2);
+    ctx.fillRect(226, 43, 14, 2);
+    ctx.fillRect(1040, 43, 14, 2);
+
+    ctx.textBaseline = "middle";
+    ctx.font = '600 11px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+
+    // Top HUD Row 1: Level/Target, Territory % + Progress Bar, Captured Cells, Score, Lives, Status
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#7dd3fc";
+    const lvlLabel = gameState.currentLevel === 1
+        ? `LVL 01 â€” TRAINING (${targetPct}%)`
+        : gameState.currentLevel === 2
+            ? `LVL 02 â€” VOLTAGE (${targetPct}%)`
+            : gameState.currentLevel === 3
+                ? `LVL 03 â€” SHADOW (${targetPct}%)`
+                    : gameState.currentLevel === 4
+                        ? `LVL 04 â€” OVERLOAD (${targetPct}%)`
+                        : gameState.currentLevel === 5
+                            ? `LVL 05 â€” PLASMA CORE (${targetPct}%)`
+                            : `LVL ${gameState.currentLevel} (${targetPct}%)`;
+    ctx.fillText(lvlLabel, 232, row1Y);
+
+    // Compact live Territory Progress Bar
+    const barX = 398;
+    const barY = row1Y - 4;
+    const barW = 74;
+    const barH = 8;
+    const fillRatio = Math.min(1, territoryState.capturedPercentage / Math.max(1, targetPct));
+    ctx.fillStyle = "rgba(15, 35, 68, 0.85)";
+    ctx.fillRect(barX, barY, barW, barH);
+    ctx.fillStyle = fillRatio >= 1 ? "#34d399" : "#22d3ee";
+    ctx.fillRect(barX, barY, barW * fillRatio, barH);
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(barX, barY, barW, barH);
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#38bdf8";
+    ctx.fillText(`${animPct}%`, 478, row1Y);
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#bae6fd";
+    ctx.fillText(
+        `CELLS: ${territoryState.capturedCells}/${territoryState.totalGridCells}`,
+        594,
+        row1Y
+    );
+
+    ctx.fillStyle = "#67e8f9";
+    ctx.fillText(`SCORE: ${territoryState.currentScore}`, 736, row1Y);
+
+    ctx.fillStyle = statusColor;
+    ctx.shadowColor = statusGlow;
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.arc(964, row1Y, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    ctx.textAlign = "right";
+    ctx.fillStyle = statusColor;
+    ctx.fillText(`${inputStatus}`, 1044, row1Y);
+
+    // Top HUD Row 2: Player Row/Col, Direction, Tracing/Tutorial, Last Capture / Feedback
+    const traceStatus = traceState.isTracing ? "ACTIVE" : "INACTIVE";
+    const traceColor = traceState.isTracing ? "#22d3ee" : "#64748b";
+    const pathLen = String(traceState.path.length).padStart(2, "0");
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#93c5fd";
+    ctx.fillText(`POS [${rowText}, ${colText}]  â€¢  DIR: ${dirText}`, 232, row2Y);
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = traceColor;
+    ctx.fillText(`TRACE: ${traceStatus} (${pathLen})`, 462, row2Y);
+
+    ctx.fillStyle = "#93c5fd";
+    const tutLabel = gameState.currentLevel === 1
+        ? (tutorialState.skipped ? "TUT: SKIP" : tutorialState.completed ? "TUT: DONE" : `TUT: ${tutorialState.currentStep}/6`)
+        : gameState.currentLevel === 2
+            ? (level2State.surgeAlertActive ? "SURGES: ALERT!" : `SURGES: ${surges.length} ACTIVE`)
+            : gameState.currentLevel === 3
+                ? (level3State.surgeAlertActive ? "SURGES: ALERT!" : `SURGES: ${surges.length} ACTIVE`)
+                : gameState.currentLevel === 4
+                    ? `SURGES: ${surges.length}  â€¢  ${level4State.surgeAlertActive ? "ALERT" : "STABLE"}`
+                    : `LAST: ${territoryState.lastCapturedArea} uÂ²`;
+    ctx.fillText(
+        gameState.currentLevel === 1
+            ? `${tutLabel}  â€¢  AREA: ${territoryState.lastCapturedArea} uÂ²`
+            : gameState.currentLevel === 2 || gameState.currentLevel === 3 || gameState.currentLevel === 4
+                ? `${tutLabel}  â€¢  LAST: ${territoryState.lastCapturedArea} uÂ²`
+                : `${tutLabel} (+${territoryState.lastCaptureBonus} BONUS)`,
+        694,
+        row2Y
+    );
+
+    ctx.textAlign = "right";
+    if (traceState.feedbackMessage && traceState.feedbackTimer > 0) {
+        ctx.fillStyle = traceState.feedbackType === "ERROR"
+            ? "#fb7185"
+            : traceState.feedbackType === "SUCCESS"
+                ? "#34d399"
+                : "#67e8f9";
+        ctx.fillText(traceState.feedbackMessage, 1044, row2Y);
+    } else {
+        ctx.fillStyle = "rgba(148, 197, 255, 0.7)";
+        ctx.fillText(traceState.isTracing ? "CLOSE LOOP TO CAPTURE" : "PRESS SPACE TO TRACE", 1044, row2Y);
+    }
+
+    // Optional brief general shortcut notice
+    if (engine.statusNotice && engine.statusNoticeTimer > 0) {
+        const alpha = Math.min(1, engine.statusNoticeTimer);
+        ctx.textAlign = "center";
+        ctx.font = '700 11px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.fillStyle = `rgba(103, 232, 249, ${alpha})`;
+        const noticeY = (gameState.currentLevel === 3 && !level3State.showIntro) ||
+            (gameState.currentLevel === 4 && !level4State.showIntro) ||
+            (gameState.currentLevel === 5 && !level5State.showIntro) ? 90 : 68;
+        ctx.fillText(engine.statusNotice, GAME_CONFIG.logicalWidth / 2, noticeY);
+    }
+
+    // Pause modal banner over the grid when paused via ESC
+    if (level1State.showIntro || level2State.showIntro || level3State.showIntro || level4State.showIntro || level5State.showIntro) {
+        inputStatus = "STANDBY";
+        statusColor = "#38bdf8";
+        statusGlow = "rgba(56, 189, 248, 0.85)";
+    } else if (gameState.gamePaused) {
+        const cx = GRID_LAYOUT.x + GRID_LAYOUT.size / 2;
+        const cy = GRID_LAYOUT.y + GRID_LAYOUT.size / 2;
+        ctx.fillStyle = "rgba(3, 10, 24, 0.84)";
+        ctx.fillRect(cx - 190, cy - 48, 380, 96);
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.75)";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(cx - 190, cy - 48, 380, 96);
+
+        ctx.textAlign = "center";
+        ctx.font = '700 24px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.fillStyle = "#fde68a";
+        ctx.fillText("SYSTEM PAUSED", cx, cy - 12);
+
+        ctx.font = '600 12px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.fillStyle = "#93c5fd";
+        ctx.fillText("PRESS ESC TO RESUME  â€¢  R TO RESTART", cx, cy + 20);
+    }
+
+    // Bottom HUD Row 1: Polygon Area & Input Method Telemetry
+    const areaHudY = GAME_CONFIG.logicalHeight - 31;
+    const areaStatusColor = areaState.status === "SUCCESS"
+        ? "#34d399"
+        : areaState.status === "INVALID"
+            ? "#fb7185"
+            : "#93c5fd";
+
+    ctx.shadowBlur = 0;
+    ctx.textAlign = "center";
+    ctx.font = '600 10.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = areaStatusColor;
+    ctx.fillText(
+        `POLY AREA: ${areaState.area} uÂ²   |   PERIM: ${areaState.perimeter}   |   VERTICES: ${areaState.vertexCount}   |   CALC: ${areaState.status}   |   INPUT: ${inputSettings.currentInputMethod}`,
+        GAME_CONFIG.logicalWidth / 2,
+        areaHudY
+    );
+
+    // Bottom HUD Row 2: Cell Hover / Selection & Shortcuts (rendered above darkness)
+    const { hoveredCell, selectedCell } = engine;
+    const hoverText = hoveredCell
+        ? `HOVER [R:${String(hoveredCell.row).padStart(2, "0")}, C:${String(hoveredCell.col).padStart(2, "0")}]`
+        : "HOVER [--, --]";
+    const selectText = selectedCell
+        ? `SEL [R:${String(selectedCell.row).padStart(2, "0")}, C:${String(selectedCell.col).padStart(2, "0")} â€¢ ${selectedCell.type}]`
+        : "SEL [NONE]";
+    const soundText = gameState.soundEnabled ? "SND: ON" : "SND: OFF";
+
+    ctx.fillStyle = "#93c5fd";
+    ctx.fillText(
+        `${hoverText}  |  ${selectText}  |  ${soundText}  |  [SPACE] Trace  [ESC] Pause  [R] Restart`,
+        GAME_CONFIG.logicalWidth / 2,
+        GAME_CONFIG.logicalHeight - 14
+    );
+
+    ctx.restore();
+}
+
+/**
+ * Draws subtle ionized particles floating across the underground substation.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawParticles(ctx = engine.ctx) {
+    const t = engine.elapsedTime;
+
+    ctx.save();
+    for (const p of engine.particles) {
+        const twinkle = 0.65 + 0.35 * Math.sin(t * 2.0 + p.phase);
+        ctx.fillStyle = `rgba(125, 211, 252, ${p.alpha * twinkle})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    ctx.restore();
+}
+
+/**
+ * Applies soft blue ambient lighting and subtle edge vignetting
+ * so the substation feels atmospheric without washing out the grid.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawLightingEffects(ctx = engine.ctx) {
+    const { logicalWidth: w, logicalHeight: h } = GAME_CONFIG;
+    const pulse = 0.5 + 0.5 * Math.sin(engine.elapsedTime * 1.4);
+    const centerX = w / 2;
+    const centerY = GRID_LAYOUT.y + GRID_LAYOUT.size / 2;
+
+    ctx.save();
+
+    // Soft central blue plasma ambient glow
+    const centerGlow = ctx.createRadialGradient(
+        centerX,
+        centerY,
+        20,
+        centerX,
+        centerY,
+        360 + pulse * 30
+    );
+    centerGlow.addColorStop(0, `rgba(34, 211, 238, ${0.09 + pulse * 0.04})`);
+    centerGlow.addColorStop(0.55, "rgba(14, 116, 214, 0.04)");
+    centerGlow.addColorStop(1, "rgba(2, 6, 16, 0)");
+
+    ctx.fillStyle = centerGlow;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle edge vignette to frame the chamber
+    const vignette = ctx.createRadialGradient(
+        centerX,
+        h / 2,
+        h * 0.42,
+        centerX,
+        h / 2,
+        w * 0.68
+    );
+    vignette.addColorStop(0, "rgba(0, 0, 0, 0)");
+    vignette.addColorStop(1, "rgba(1, 3, 10, 0.48)");
+
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.restore();
+}
+
+/**
+ * Draws the preserved Phase 2/3 centered game title and subtitle
+ * in a translucent housing so the glowing grid remains visible beneath.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawCenteredTitle(ctx = engine.ctx) {
+    if (engine.titleFade <= 0.01) {
+        return;
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(engine.elapsedTime * 1.8);
+    const centerX = GRID_LAYOUT.x + GRID_LAYOUT.size / 2;
+    const centerY = GRID_LAYOUT.y + GRID_LAYOUT.size / 2;
+    const panelW = 456;
+    const panelH = 124;
+    const panelX = centerX - panelW / 2;
+    const panelY = centerY - panelH / 2;
+
+    ctx.save();
+    ctx.globalAlpha *= engine.titleFade;
+
+    // Translucent dark navy housing
+    ctx.fillStyle = "rgba(3, 10, 24, 0.72)";
+    ctx.fillRect(panelX, panelY, panelW, panelH);
+
+    // Glowing cyan border
+    ctx.strokeStyle = `rgba(56, 189, 248, ${0.52 + pulse * 0.25})`;
+    ctx.lineWidth = 1.5;
+    ctx.shadowColor = "rgba(56, 189, 248, 0.65)";
+    ctx.shadowBlur = 16;
+    ctx.strokeRect(panelX, panelY, panelW, panelH);
+
+    // Centered Game Title
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = '700 34px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.shadowColor = `rgba(56, 189, 248, ${0.65 + pulse * 0.25})`;
+    ctx.shadowBlur = 20;
+    ctx.fillStyle = "#f0f9ff";
+    ctx.fillText(GAME_CONFIG.title, centerX, centerY - 14);
+
+    // Subtitle
+    ctx.shadowBlur = 8;
+    ctx.shadowColor = "rgba(56, 189, 248, 0.5)";
+    ctx.font = '600 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#93c5fd";
+    ctx.fillText(GAME_CONFIG.subtitle, centerX, centerY + 26);
+
+    ctx.restore();
+}
+
+// Start the engine once the DOM is ready
+window.addEventListener("DOMContentLoaded", initGame);
