@@ -405,3 +405,410 @@ const SURGE_LEVEL_CONFIG = {
                 pattern: "HORIZONTAL",
                 speed: 112,
                 length: 48,
+                width: 12,
+                waypoints: [{ row: 3, col: 1 }, { row: 3, col: 18 }]
+            },
+            {
+                id: "surge-l3-v1",
+                pattern: "VERTICAL",
+                speed: 108,
+                length: 46,
+                width: 12,
+                waypoints: [{ row: 2, col: 16 }, { row: 17, col: 16 }]
+            },
+            {
+                id: "surge-l3-p1",
+                pattern: "PATROL",
+                speed: 114,
+                length: 48,
+                width: 12,
+                waypoints: [
+                    { row: 16, col: 17 },
+                    { row: 16, col: 3 },
+                    { row: 8, col: 3 }
+                ]
+            }
+        ]
+    },
+    4: {
+        name: "Overload Sector",
+        surges: [
+            {
+                id: "surge-l4-h1",
+                pattern: "HORIZONTAL",
+                speed: 144,
+                length: 50,
+                width: 12,
+                waypoints: [{ row: 2, col: 1 }, { row: 2, col: 18 }]
+            },
+            {
+                id: "surge-l4-v1",
+                pattern: "VERTICAL",
+                speed: 144,
+                length: 50,
+                width: 12,
+                waypoints: [{ row: 1, col: 17 }, { row: 18, col: 17 }]
+            },
+            {
+                id: "surge-l4-p1",
+                pattern: "PATROL",
+                speed: 136,
+                length: 46,
+                width: 12,
+                waypoints: [
+                    { row: 7, col: 7 },
+                    { row: 7, col: 12 },
+                    { row: 12, col: 12 },
+                    { row: 12, col: 7 }
+                ]
+            },
+            {
+                id: "surge-l4-h2",
+                pattern: "HORIZONTAL",
+                speed: 148,
+                length: 50,
+                width: 12,
+                waypoints: [{ row: 17, col: 18 }, { row: 17, col: 1 }]
+            }
+        ]
+    },
+    5: {
+        name: "Plasma Core",
+        surges: [
+            {
+                id: "surge-l5-h1",
+                pattern: "HORIZONTAL",
+                speed: 176,
+                length: 52,
+                width: 13,
+                waypoints: [{ row: 2, col: 1 }, { row: 2, col: 18 }]
+            },
+            {
+                id: "surge-l5-h2",
+                pattern: "HORIZONTAL",
+                speed: 176,
+                length: 52,
+                width: 13,
+                waypoints: [{ row: 17, col: 18 }, { row: 17, col: 1 }]
+            },
+            {
+                id: "surge-l5-v1",
+                pattern: "VERTICAL",
+                speed: 172,
+                length: 50,
+                width: 13,
+                waypoints: [{ row: 1, col: 2 }, { row: 18, col: 2 }]
+            },
+            {
+                id: "surge-l5-v2",
+                pattern: "VERTICAL",
+                speed: 172,
+                length: 50,
+                width: 13,
+                waypoints: [{ row: 18, col: 17 }, { row: 1, col: 17 }]
+            },
+            {
+                id: "surge-l5-p1",
+                pattern: "LOOP",
+                speed: 168,
+                length: 48,
+                width: 13,
+                waypoints: [
+                    { row: 6, col: 6 },
+                    { row: 6, col: 13 },
+                    { row: 13, col: 13 },
+                    { row: 13, col: 6 }
+                ]
+            }
+        ]
+    }
+};
+
+// Managed array of active moving electrical surges
+let surges = [];
+let nextSurgeCounter = 1;
+// Player health, lives, invulnerability & damage effects state
+const healthState = {
+    playerLives: 3,
+    maxPlayerLives: 3,
+    playerHealth: 100,
+    isPlayerDamaged: false,
+    isPlayerInvulnerable: false,
+    damageCooldown: 2.0, // Configurable invulnerability duration in seconds
+    damageAnimationTimer: 0,
+    invulnerabilityTimer: 0,
+    screenFlashTimer: 0,
+    screenShakeTimer: 0,
+    lifeLossAnimTimer: 0,
+    damageParticles: [],
+    restartButtonBounds: { x: 0, y: 0, w: 160, h: 36 },
+    menuButtonBounds: { x: 0, y: 0, w: 160, h: 36 }
+};
+
+// Configurable level territory completion targets (%)
+const LEVEL_TARGETS = {
+    1: 20,
+    2: 30,
+    3: 40,
+    4: 50,
+    5: 65
+};
+
+const SCORING_CONFIG = {
+    pointsPerCell: 10,
+    largeCaptureThreshold: 25,
+    largeCaptureBonus: 50
+};
+
+// Configurable rotating spotlight settings per level
+const SPOTLIGHT_LEVEL_CONFIG = {
+    1: { enabled: false, speed: 0, direction: 1, radius: 370, coneWidth: Math.PI / 3.5 },
+    2: { enabled: false, speed: 0, direction: 1, radius: 370, coneWidth: Math.PI / 3.5 },
+    3: { enabled: true, speed: 0.45, direction: 1, radius: 370, coneWidth: Math.PI / 3.5 },
+    4: { enabled: true, speed: 0.85, direction: -1, radius: 350, coneWidth: Math.PI / 4.2 },
+    5: { enabled: true, speed: 1.55, direction: 1, radius: 320, coneWidth: Math.PI / 6.2 }
+};
+
+// Rotating spotlight state
+const spotlight = {
+    spotlightEnabled: false,
+    spotlightAngle: 0,
+    spotlightRotationSpeed: 0.45,
+    spotlightRadius: 370,
+    spotlightConeWidth: Math.PI / 3.5,
+    spotlightDirection: 1, // 1 = clockwise, -1 = anticlockwise
+    spotlightPositionX: GRID_LAYOUT.x + GRID_LAYOUT.size / 2,
+    spotlightPositionY: GRID_LAYOUT.y + GRID_LAYOUT.size / 2,
+    intensity: 0,
+    pulsePhase: 0,
+    beamParticles: []
+};
+
+// Core gameplay state variables
+const gameState = {
+    gameRunning: true,
+    gamePaused: false,
+    isGameOver: false,
+    isVictory: false,
+    soundEnabled: true,
+    currentLevel: 1,
+    unlockedLevel: 1,
+    playerPosition: { x: 0, y: 0 },
+    score: 0,
+    territoryPercentage: 0,
+    lives: 3,
+    completedGame: false,
+    lastCalculatedArea: null
+};
+
+const settingsState = {
+    masterVolume: 0.8,
+    musicVolume: 0.35,
+    sfxVolume: 0.75,
+    muted: false,
+    tutorialHints: true,
+    screenShake: true,
+    visualEffects: true
+};
+
+const progressState = {
+    completedLevels: [],
+    bestScores: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
+    totalScore: 0,
+    achievements: []
+};
+
+const uiState = {
+    screen: "MAIN_MENU",
+    settingsReturnScreen: "MAIN_MENU",
+    buttons: {},
+    sliders: {},
+    hoveredButton: "",
+    focusedButton: "",
+    menuPulse: 0,
+    achievementQueue: [],
+    activeAchievement: null,
+    achievementTimer: 0
+};
+
+const audioState = {
+    context: null,
+    masterGain: null,
+    musicGain: null,
+    sfxGain: null,
+    musicNodes: [],
+    desiredTrack: "menu",
+    activeTrack: "",
+    audioWarningShown: false,
+    lastMovementSoundAt: -Infinity
+};
+
+const ACHIEVEMENT_DEFINITIONS = {
+    firstCapture: { title: "FIRST CAPTURE", description: "Capture your first territory." },
+    gridMaster: { title: "GRID MASTER", description: "Capture 20% territory." },
+    voltageSurvivor: { title: "VOLTAGE SURVIVOR", description: "Complete Voltage Passage." },
+    shadowExplorer: { title: "SHADOW EXPLORER", description: "Complete Shadow Grid." },
+    overloadBreaker: { title: "OVERLOAD BREAKER", description: "Complete Overload Sector." },
+    plasmaChampion: { title: "PLASMA CHAMPION", description: "Complete Plasma Core." }
+};
+
+// Territory capture & scoring state
+const territoryState = {
+    totalGridCells: GRID_LAYOUT.rows * GRID_LAYOUT.cols,
+    capturedCells: 0,
+    capturedPercentage: 0,
+    animatedPercentage: 0,
+    currentScore: 0,
+    newlyCapturedCells: 0,
+    previousCapturedCells: 0,
+    lastCapturedArea: 0,
+    lastCaptureBonus: 0,
+    recentCells: [],
+    captureAnimTimer: 0,
+    captureAnimDuration: 0.9,
+    waveCenterX: 0,
+    waveCenterY: 0,
+    waveMaxRadius: 0,
+    captureParticles: [],
+    levelCompleted: false,
+    victoryTimer: 0
+};
+
+// Exact polygon area calculation state & preview animation
+const areaState = {
+    area: 0,
+    animatedArea: 0,
+    perimeter: 0,
+    vertexCount: 0,
+    percentage: 0,
+    status: "READY", // "READY" | "SUCCESS" | "INVALID"
+    vertices: [],
+    centerX: 0,
+    centerY: 0,
+    previewTimer: 0,
+    previewDuration: 4.0
+};
+
+// Boundary tracing system state
+const traceState = {
+    isTracing: false,
+    path: [],
+    startPoint: null,
+    safeOrigin: null,
+    closingPoint: null,
+    closingTimer: 0,
+    completedPath: [],
+    failedPath: [],
+    failureTimer: 0,
+    minLoopLength: 4,
+    trailParticles: [],
+    feedbackMessage: "",
+    feedbackType: "INFO", // "INFO" | "SUCCESS" | "ERROR"
+    feedbackTimer: 0
+};
+
+// Advanced input configuration and runtime state
+const inputSettings = {
+    keyboardEnabled: true,
+    mouseEnabled: true,
+    movementRepeatDelay: 0.14,
+    movementAnimationSpeed: 8.5,
+    currentInputMethod: "KEYBOARD"
+};
+
+// Rendering engine and animation state
+const engine = {
+    canvas: null,
+    ctx: null,
+    viewportWidth: 0,
+    viewportHeight: 0,
+    dpr: 1,
+    scale: 1,
+    offsetX: 0,
+    offsetY: 0,
+    lastTimestamp: 0,
+    elapsedTime: 0,
+    fadeAlpha: 0.2,
+    animationFrameId: null,
+    particles: [],
+    sparks: [],
+    sparkTimer: 0,
+    hoveredCell: null,
+    selectedCell: null,
+    invalidCell: null,
+    invalidCellTimer: 0,
+    statusNotice: "",
+    statusNoticeTimer: 0,
+    titleFade: 0.16,
+    activeKeys: [],
+    repeatTimer: 0,
+    inputInitialized: false
+};
+
+// Precomputed static substation machinery placements (avoids per-frame allocations)
+const POWER_GENERATORS = [
+    { x: 64, y: 78, w: 136, h: 128, phase: 0.0 },
+    { x: 64, y: 506, w: 136, h: 128, phase: 1.4 },
+    { x: 1080, y: 78, w: 136, h: 128, phase: 0.7 },
+    { x: 1080, y: 506, w: 136, h: 128, phase: 2.1 }
+];
+
+const RELAY_MACHINES = [
+    { x: 214, y: 92, w: 116, h: 110, phase: 0.2 },
+    { x: 214, y: 510, w: 116, h: 110, phase: 1.7 },
+    { x: 950, y: 92, w: 116, h: 110, phase: 0.9 },
+    { x: 950, y: 510, w: 116, h: 110, phase: 2.5 }
+];
+
+const CONTROL_TERMINALS = [
+    { x: 64, y: 268, w: 128, h: 176, label: "SYS-A1 // 480kV", phase: 0.0 },
+    { x: 1088, y: 268, w: 128, h: 176, label: "SYS-B2 // 480kV", phase: 1.8 }
+];
+
+const MAINTENANCE_PANELS = [
+    { x: 214, y: 278, w: 114, h: 156, side: "left" },
+    { x: 952, y: 278, w: 114, h: 156, side: "right" }
+];
+
+const SUPPORT_PILLARS = [
+    { x: 48, y: 54, w: 22, h: 28 },
+    { x: 320, y: 54, w: 22, h: 28 },
+    { x: 938, y: 54, w: 22, h: 28 },
+    { x: 1210, y: 54, w: 22, h: 28 },
+    { x: 48, y: 650, w: 22, h: 28 },
+    { x: 320, y: 650, w: 22, h: 28 },
+    { x: 938, y: 650, w: 22, h: 28 },
+    { x: 1210, y: 650, w: 22, h: 28 }
+];
+
+// Plasma pipe routes feeding from generators and relay machines into the grid trench
+const CONDUIT_ROUTES = [
+    // Upper left generator -> relay -> trench
+    [
+        { x: 200, y: 142 },
+        { x: 214, y: 142 }
+    ],
+    [
+        { x: 272, y: 202 },
+        { x: 272, y: 230 },
+        { x: 356, y: 230 }
+    ],
+    // Lower left generator -> relay -> trench
+    [
+        { x: 200, y: 570 },
+        { x: 214, y: 570 }
+    ],
+    [
+        { x: 272, y: 510 },
+        { x: 272, y: 482 },
+        { x: 356, y: 482 }
+    ],
+    // Left center control busbar -> trench
+    [
+        { x: 192, y: 356 },
+        { x: 214, y: 356 }
+    ],
+    [
+        { x: 328, y: 356 },
+        { x: 356, y: 356 }
+    ],
