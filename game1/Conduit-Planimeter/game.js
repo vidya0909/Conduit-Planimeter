@@ -2440,3 +2440,410 @@ function showLevel4Complete(ctx = engine.ctx) {
     ctx.fillRect(boxX, boxY, boxW, boxH);
     ctx.strokeStyle = `rgba(52, 211, 153, ${0.7 + pulse * 0.25})`;
     ctx.shadowColor = "#34d399";
+    ctx.shadowBlur = 20;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+    ctx.shadowBlur = 0;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = '700 26px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#6ee7b7";
+    ctx.fillText("LEVEL 04 COMPLETED!", cx, boxY + 38);
+    ctx.font = '600 14px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#e0f2fe";
+    ctx.fillText(`FINAL SCORE: ${territoryState.currentScore}`, cx, boxY + 78);
+    ctx.fillText(`TERRITORY: ${territoryState.capturedPercentage.toFixed(1)}%   â€¢   CELLS: ${territoryState.capturedCells} / 400`, cx, boxY + 104);
+    ctx.fillStyle = "#67e8f9";
+    ctx.fillText(`LIVES REMAINING: ${healthState.playerLives} / ${healthState.maxPlayerLives}`, cx, boxY + 130);
+    ctx.font = '600 11.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#34d399";
+    ctx.fillText("LEVEL 5 UNLOCKED", cx, boxY + 154);
+
+    const btnW = 132;
+    const btnH = 36;
+    const gap = 14;
+    const startX = cx - (btnW * 3 + gap * 2) / 2;
+    const btnY = boxY + 188;
+    const buttons = [
+        { label: "NEXT LEVEL", boundsKey: "nextButtonBounds", fill: "rgba(16, 185, 129, 0.35)", stroke: "#34d399" },
+        { label: "REPLAY LEVEL", boundsKey: "replayButtonBounds", fill: "rgba(14, 116, 214, 0.35)", stroke: "#38bdf8" },
+        { label: "MAIN MENU", boundsKey: "menuButtonBounds", fill: "rgba(30, 41, 59, 0.75)", stroke: "#94a3b8" }
+    ];
+    ctx.font = '700 11.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    for (let i = 0; i < buttons.length; i++) {
+        const button = buttons[i];
+        const x = startX + i * (btnW + gap);
+        level4State[button.boundsKey] = { x, y: btnY, w: btnW, h: btnH };
+        ctx.fillStyle = button.fill;
+        ctx.fillRect(x, btnY, btnW, btnH);
+        ctx.strokeStyle = button.stroke;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x, btnY, btnW, btnH);
+        ctx.fillStyle = "#f0f9ff";
+        ctx.fillText(button.label, x + btnW / 2, btnY + btnH / 2);
+    }
+    ctx.restore();
+}
+
+/**
+ * Displays Level 4 status, visibility, surge count, and overload warning telemetry.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function updateLevel4HUD(ctx = engine.ctx) {
+    if (gameState.currentLevel !== 4 || level4State.showIntro) {
+        return;
+    }
+    const pulse = 0.5 + 0.5 * Math.sin(level4State.overloadPulse * 2);
+    const angleDeg = Math.round((getSpotlightAngle() * 180) / Math.PI);
+    const mappedPct = Math.round((level4State.discoveredCellCount / territoryState.totalGridCells) * 100);
+    const warning = level4State.surgeAlertActive
+        ? "âš  HAZARD APPROACHING"
+        : "OVERLOAD: CRITICAL";
+    ctx.save();
+    drawMetallicPanel(ctx, 220, 53, 840, 22, "rgba(15, 13, 27, 0.96)", "#7c2d12");
+    ctx.textBaseline = "middle";
+    ctx.font = '600 10.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#fdba74";
+    ctx.fillText(`LEVEL 04 â€“ OVERLOAD SECTOR  â€¢  SPOTLIGHT ${angleDeg}Â°`, 232, 64);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#a5f3fc";
+    ctx.fillText(`FOG OF WAR: ${mappedPct}% MAPPED  â€¢  TRACE: ${traceState.isTracing ? "ACTIVE" : "READY"}`, 650, 64);
+    ctx.textAlign = "right";
+    ctx.fillStyle = level4State.surgeAlertActive
+        ? `rgba(248, 113, 113, ${0.72 + pulse * 0.28})`
+        : `rgba(251, 146, 60, ${0.72 + pulse * 0.28})`;
+    ctx.fillText(`${surges.length} SURGES  â€¢  ${warning}`, 1048, 64);
+    ctx.restore();
+}
+
+/**
+ * Initializes Level 5 and displays the final-level introduction.
+ */
+function initializeLevel5() {
+    gameState.currentLevel = 5;
+    uiState.screen = "GAME";
+    setMusicScene("level5");
+    configureLevel5();
+    level1State.showIntro = false;
+    level1State.showComplete = false;
+    level2State.showIntro = false;
+    level2State.showComplete = false;
+    level3State.showIntro = false;
+    level3State.showComplete = false;
+    level4State.showIntro = false;
+    level4State.showComplete = false;
+    level5State.showIntro = true;
+    level5State.finalVictory = false;
+    level5State.showFinalMessage = false;
+    gameState.gameRunning = false;
+    gameState.gamePaused = false;
+    gameState.isGameOver = false;
+    gameState.isVictory = false;
+    player.status = "STANDBY";
+}
+
+/**
+ * Applies final-level settings and verifies enough grid cells remain capturable.
+ */
+function configureLevel5() {
+    inputSettings.movementAnimationSpeed = LEVEL5_CONFIG.playerSpeed;
+    player.playerSpeed = LEVEL5_CONFIG.playerSpeed;
+    tutorialState.active = false;
+    level5State.surgeAlertActive = false;
+    level5State.nearestSurgeDist = Infinity;
+    level5State.visibleCellCount = 0;
+    level5State.discoveredCellCount = 0;
+    level5State.overloadPulse = 0;
+    level5State.finalVictory = false;
+    level5State.showFinalMessage = false;
+    level5State.finalVictoryTimer = 0;
+    level5State.finalVictoryStartDarkness = 0;
+    level5State.victoryWavePhase = 0;
+
+    initializeHealthSystem();
+    resetTerritoryState(true);
+    createGrid();
+    configureLevel5Obstacles();
+    const capturableCells = grid.reduce(
+        (total, row) => total + row.filter((cell) => cell.type !== CELL_TYPES.WALL).length,
+        0
+    );
+    if (capturableCells < LEVEL5_CONFIG.targetCells) {
+        throw new Error(`Level 5 has ${capturableCells} capturable cells; ${LEVEL5_CONFIG.targetCells} are required.`);
+    }
+
+    createPlayer(LEVEL5_CONFIG.playerSpawnRow, LEVEL5_CONFIG.playerSpawnCol);
+    createPlasmaReactor();
+    configureLevel5Spotlight();
+    configureLevel5Visibility();
+    configureLevel5Surges();
+}
+
+/**
+ * Starts the final level from its introduction.
+ */
+function startLevel5() {
+    level5State.showIntro = false;
+    gameState.gameRunning = true;
+    gameState.gamePaused = false;
+    gameState.isGameOver = false;
+    gameState.isVictory = false;
+    player.status = "ACTIVE";
+    showStatusNotice("PLASMA CORE ONLINE");
+}
+
+/**
+ * Configures Level 5's fast, narrow rotating spotlight.
+ */
+function configureLevel5Spotlight() {
+    setSpotlightForLevel(5);
+    spotlight.spotlightRotationSpeed = LEVEL5_CONFIG.spotlightSpeed;
+    spotlight.spotlightRadius = LEVEL5_CONFIG.spotlightRadius;
+    spotlight.spotlightConeWidth = LEVEL5_CONFIG.spotlightConeWidth;
+    spotlight.spotlightAngle = 0;
+    spotlight.pulsePhase = 0;
+    spotlight.spotlightEnabled = true;
+    spotlight.intensity = 1;
+}
+
+/**
+ * Configures darkness and fog-of-war discovery for Level 5.
+ */
+function configureLevel5Visibility() {
+    setVisibilityForLevel(5);
+    resetVisibility();
+}
+
+/**
+ * Spawns the five fast Level 5 surges after the player spawn is established.
+ */
+function configureLevel5Surges() {
+    nextSurgeCounter = 1;
+    configureSurgesForLevel(5);
+}
+
+/**
+ * Places final-level obstacle structures as solid, uncapturable grid cells.
+ */
+function configureLevel5Obstacles() {
+    for (const obstacle of LEVEL5_OBSTACLES) {
+        const cell = grid[obstacle.row] && grid[obstacle.row][obstacle.col];
+        if (!cell) {
+            continue;
+        }
+        cell.type = CELL_TYPES.WALL;
+        cell.isOccupied = true;
+        cell.obstacleKind = obstacle.type;
+    }
+}
+
+/**
+ * Creates and resets the central Plasma Reactor pulse cycle and visual particles.
+ */
+function createPlasmaReactor() {
+    plasmaReactor.created = true;
+    plasmaReactor.enabled = true;
+    plasmaReactor.x = GRID_LAYOUT.x + GRID_LAYOUT.size / 2;
+    plasmaReactor.y = GRID_LAYOUT.y + GRID_LAYOUT.size / 2;
+    plasmaReactor.coreRadius = 22;
+    plasmaReactor.dangerRadius = LEVEL5_CONFIG.reactorDangerRadius;
+    plasmaReactor.pulseTimer = LEVEL5_CONFIG.reactorPulseInterval;
+    plasmaReactor.pulseRemaining = 0;
+    plasmaReactor.pulseActive = false;
+    plasmaReactor.warningActive = false;
+    plasmaReactor.pulseCount = 0;
+    plasmaReactor.animationPhase = 0;
+    plasmaReactor.particles = [];
+}
+
+/**
+ * Advances reactor animation, particles, and pulse/warning phases.
+ * @param {number} deltaTime
+ */
+function updatePlasmaReactor(deltaTime) {
+    if (!plasmaReactor.created || !plasmaReactor.enabled) {
+        return;
+    }
+
+    plasmaReactor.animationPhase += deltaTime * 2.2;
+    updateReactorPulses(deltaTime);
+
+    if (plasmaReactor.particles.length < 32 && Math.random() < deltaTime * 14) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = 20 + Math.random() * 22;
+        plasmaReactor.particles.push({
+            x: plasmaReactor.x + Math.cos(angle) * radius,
+            y: plasmaReactor.y + Math.sin(angle) * radius,
+            vx: Math.cos(angle) * (8 + Math.random() * 20),
+            vy: Math.sin(angle) * (8 + Math.random() * 20),
+            life: 0.6 + Math.random() * 0.8,
+            maxLife: 1.4,
+            size: 1.2 + Math.random() * 2
+        });
+    }
+
+    for (let i = plasmaReactor.particles.length - 1; i >= 0; i--) {
+        const particle = plasmaReactor.particles[i];
+        particle.x += particle.vx * deltaTime;
+        particle.y += particle.vy * deltaTime;
+        particle.life -= deltaTime;
+        if (particle.life <= 0) {
+            plasmaReactor.particles.splice(i, 1);
+        }
+    }
+}
+
+/**
+ * Runs the reactor's timed warning and active pulse cycle.
+ * @param {number} deltaTime
+ */
+function updateReactorPulses(deltaTime) {
+    if (!plasmaReactor.enabled) {
+        return;
+    }
+
+    if (plasmaReactor.pulseActive) {
+        plasmaReactor.pulseRemaining = Math.max(0, plasmaReactor.pulseRemaining - deltaTime);
+        if (plasmaReactor.pulseRemaining === 0) {
+            plasmaReactor.pulseActive = false;
+            plasmaReactor.pulseTimer = LEVEL5_CONFIG.reactorPulseInterval;
+        }
+        return;
+    }
+
+    const wasWarning = plasmaReactor.warningActive;
+    plasmaReactor.pulseTimer = Math.max(0, plasmaReactor.pulseTimer - deltaTime);
+    plasmaReactor.warningActive = plasmaReactor.pulseTimer <= LEVEL5_CONFIG.reactorWarningDuration;
+    if (!wasWarning && plasmaReactor.warningActive) playSoundEffect("warning");
+    if (plasmaReactor.pulseTimer === 0) {
+        plasmaReactor.warningActive = false;
+        plasmaReactor.pulseActive = true;
+        plasmaReactor.pulseRemaining = LEVEL5_CONFIG.reactorPulseDuration;
+        plasmaReactor.pulseCount++;
+        playSoundEffect("reactor");
+    }
+}
+
+/**
+ * Draws the reactor core, rotating rings, energy arcs, warning radius, and sparks.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawPlasmaReactor(ctx = engine.ctx) {
+    if (gameState.currentLevel !== 5 || !plasmaReactor.created) {
+        return;
+    }
+
+    const stabilized = level5State.finalVictory;
+    const pulse = stabilized ? 0.5 : 0.5 + 0.5 * Math.sin(plasmaReactor.animationPhase * 2.4);
+    ctx.save();
+
+    if (plasmaReactor.pulseActive) {
+        const pulseFade = Math.max(0.35, plasmaReactor.pulseRemaining / LEVEL5_CONFIG.reactorPulseDuration);
+        ctx.fillStyle = `rgba(249, 115, 22, ${0.08 + pulseFade * 0.1})`;
+        ctx.beginPath();
+        ctx.arc(plasmaReactor.x, plasmaReactor.y, plasmaReactor.dangerRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(251, 146, 60, ${0.72 + pulse * 0.25})`;
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        ctx.arc(plasmaReactor.x, plasmaReactor.y, plasmaReactor.dangerRadius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+    } else if (plasmaReactor.warningActive) {
+        ctx.strokeStyle = `rgba(248, 113, 113, ${0.4 + pulse * 0.45})`;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 5]);
+        ctx.beginPath();
+        ctx.arc(plasmaReactor.x, plasmaReactor.y, plasmaReactor.dangerRadius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+    }
+
+    ctx.translate(plasmaReactor.x, plasmaReactor.y);
+    ctx.rotate(stabilized ? 0 : plasmaReactor.animationPhase * 0.45);
+    ctx.strokeStyle = `rgba(56, 189, 248, ${0.54 + pulse * 0.3})`;
+    ctx.shadowColor = "#22d3ee";
+    ctx.shadowBlur = 12 + pulse * 10;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 43, 16, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.rotate(stabilized ? 0 : -plasmaReactor.animationPhase * 0.9);
+    ctx.strokeStyle = `rgba(96, 165, 250, ${0.52 + pulse * 0.3})`;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 35, 12, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const coreGradient = ctx.createRadialGradient(0, 0, 2, 0, 0, plasmaReactor.coreRadius);
+    coreGradient.addColorStop(0, stabilized ? "rgba(224, 255, 255, 0.95)" : "rgba(236, 254, 255, 0.98)");
+    coreGradient.addColorStop(0.35, "rgba(34, 211, 238, 0.95)");
+    coreGradient.addColorStop(1, "rgba(37, 99, 235, 0)");
+    ctx.fillStyle = coreGradient;
+    ctx.beginPath();
+    ctx.arc(0, 0, plasmaReactor.coreRadius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = stabilized ? "#cffafe" : "#22d3ee";
+    ctx.shadowBlur = stabilized ? 9 : 18 + pulse * 10;
+    ctx.beginPath();
+    ctx.arc(0, 0, stabilized ? 8 : 9 + pulse * 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (!stabilized && plasmaReactor.enabled) {
+        for (let arc = 0; arc < 4; arc++) {
+            const angle = plasmaReactor.animationPhase * (arc % 2 ? -1 : 1) + arc * Math.PI / 2;
+            const startX = Math.cos(angle) * 13;
+            const startY = Math.sin(angle) * 13;
+            const endX = Math.cos(angle + 0.24) * (28 + pulse * 5);
+            const endY = Math.sin(angle + 0.24) * (28 + pulse * 5);
+            ctx.strokeStyle = `rgba(103, 232, 249, ${0.45 + pulse * 0.45})`;
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(startX, startY);
+            ctx.lineTo((startX + endX) / 2 + Math.sin(angle * 3) * 4, (startY + endY) / 2);
+            ctx.lineTo(endX, endY);
+            ctx.stroke();
+        }
+    }
+    ctx.restore();
+
+    ctx.save();
+    for (const particle of plasmaReactor.particles) {
+        const alpha = Math.max(0, particle.life / particle.maxLife);
+        ctx.fillStyle = `rgba(103, 232, 249, ${alpha})`;
+        ctx.shadowColor = "#22d3ee";
+        ctx.shadowBlur = 7;
+        ctx.beginPath();
+        ctx.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    if (!stabilized) {
+        for (const sign of [-1, 1]) {
+            const x = plasmaReactor.x + sign * 54;
+            ctx.fillStyle = plasmaReactor.warningActive || plasmaReactor.pulseActive
+                ? `rgba(248, 113, 113, ${0.55 + pulse * 0.4})`
+                : `rgba(249, 115, 22, ${0.35 + pulse * 0.3})`;
+            ctx.shadowColor = "#f97316";
+            ctx.shadowBlur = 8;
+            ctx.beginPath();
+            ctx.arc(x, plasmaReactor.y, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+    ctx.restore();
+}
+
+/**
+ * Applies the shared damage and invulnerability system during an active reactor pulse.
+ * @returns {boolean}
+ */
+function checkReactorCollision() {
+    if (
+        gameState.currentLevel !== 5 ||
+        !plasmaReactor.pulseActive ||
+        healthState.isPlayerInvulnerable ||
+        !canAcceptGameplayInput()
+    ) {
+        return false;
