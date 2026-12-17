@@ -8952,3 +8952,410 @@ function drawPolygonPreview(ctx = engine.ctx) {
     ctx.textBaseline = "middle";
     ctx.font = '700 12px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
     ctx.fillStyle = `rgba(236, 254, 255, ${fadeRatio})`;
+    ctx.fillText(labelText, areaState.centerX, areaState.centerY - 5);
+
+    ctx.font = '600 10px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = `rgba(103, 232, 249, ${fadeRatio})`;
+    ctx.fillText(subText, areaState.centerX, areaState.centerY + 9);
+
+    ctx.restore();
+}
+
+/**
+ * Draws the active bright cyan plasma trace line connecting visited cells
+ * and smoothly extending to the moving player's live position.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawTracePath(ctx = engine.ctx) {
+    const path = traceState.path;
+    if (!traceState.isTracing || path.length === 0) {
+        return;
+    }
+
+    const flowOffset = -(engine.elapsedTime * 48);
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // Build path from recorded cells up to the live player marker
+    ctx.beginPath();
+    ctx.moveTo(path[0].x, path[0].y);
+    for (let i = 1; i < path.length; i++) {
+        ctx.lineTo(path[i].x, path[i].y);
+    }
+    if (player.isMoving) {
+        ctx.lineTo(player.playerX, player.playerY);
+    }
+
+    // Outer cyan plasma glow
+    ctx.strokeStyle = "rgba(34, 211, 238, 0.42)";
+    ctx.shadowColor = "rgba(34, 211, 238, 0.95)";
+    ctx.shadowBlur = 14;
+    ctx.lineWidth = 6;
+    ctx.stroke();
+
+    // Crisp bright cyan core line
+    ctx.shadowBlur = 6;
+    ctx.strokeStyle = "#67e8f9";
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Animated flowing energy pulses along the trail
+    ctx.setLineDash([8, 12]);
+    ctx.lineDashOffset = flowOffset;
+    ctx.strokeStyle = "#ecfeff";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Glowing connection nodes at each visited trace cell
+    ctx.shadowBlur = 8;
+    ctx.fillStyle = "#a5f3fc";
+    for (let i = 0; i < path.length; i++) {
+        ctx.beginPath();
+        ctx.arc(path[i].x, path[i].y, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Renders starting-point beacon, trail energy particles, loop closure highlight,
+ * and failed trace warning animation.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawTraceEffects(ctx = engine.ctx) {
+    const pulse = 0.5 + 0.5 * Math.sin(engine.elapsedTime * 5.0);
+
+    ctx.save();
+
+    // 1. Highlight starting point while tracing
+    if (traceState.isTracing && traceState.startPoint) {
+        const sp = traceState.startPoint;
+        const canCloseNow = traceState.path.length >= traceState.minLoopLength;
+
+        ctx.strokeStyle = canCloseNow ? "#34d399" : "#38bdf8";
+        ctx.shadowColor = canCloseNow ? "rgba(52, 211, 153, 0.9)" : "rgba(56, 189, 248, 0.9)";
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 8 + pulse * 3, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = canCloseNow ? "#6ee7b7" : "#bae6fd";
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // 2. Small plasma energy particles along the trail
+    for (const p of traceState.trailParticles) {
+        const alpha = Math.max(0, p.life / p.maxLife);
+        ctx.fillStyle = `rgba(165, 243, 252, ${alpha * 0.9})`;
+        ctx.shadowColor = "rgba(34, 211, 238, 0.85)";
+        ctx.shadowBlur = 6;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // 3. Highlight completed closed loop & closing point
+    if (traceState.closingTimer > 0 && traceState.completedPath.length > 0) {
+        const alpha = traceState.closingTimer / 0.75;
+        ctx.strokeStyle = `rgba(52, 211, 153, ${alpha * 0.9})`;
+        ctx.shadowColor = "rgba(52, 211, 153, 0.95)";
+        ctx.shadowBlur = 16;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(traceState.completedPath[0].x, traceState.completedPath[0].y);
+        for (let i = 1; i < traceState.completedPath.length; i++) {
+            ctx.lineTo(traceState.completedPath[i].x, traceState.completedPath[i].y);
+        }
+        ctx.stroke();
+
+        if (traceState.closingPoint) {
+            const cp = traceState.closingPoint;
+            ctx.beginPath();
+            ctx.arc(cp.x, cp.y, 10 + (1 - alpha) * 10, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+    }
+
+    // 4. Short failure animation when a trace collides with an invalid wall
+    if (traceState.failureTimer > 0 && traceState.failedPath.length > 0) {
+        const alpha = traceState.failureTimer / 0.55;
+        ctx.strokeStyle = `rgba(239, 68, 68, ${alpha * 0.9})`;
+        ctx.shadowColor = "rgba(249, 115, 22, 0.95)";
+        ctx.shadowBlur = 14;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(traceState.failedPath[0].x, traceState.failedPath[0].y);
+        for (let i = 1; i < traceState.failedPath.length; i++) {
+            ctx.lineTo(traceState.failedPath[i].x, traceState.failedPath[i].y);
+        }
+        ctx.stroke();
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Renders the plasma-conduit planimeter player marker with glowing core,
+ * rotating outer neon energy ring, orbiting particles, movement trail,
+ * direction indicator, and blocked-collision pulse.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawPlayer(ctx = engine.ctx) {
+    const pulse = 0.5 + 0.5 * Math.sin(player.pulsePhase);
+
+    // Blinking transparency during temporary invulnerability
+    const blinkAlpha = healthState.isPlayerInvulnerable
+        ? (Math.sin(engine.elapsedTime * 28) > 0 ? 1.0 : 0.28)
+        : 1.0;
+
+    // Subtle directional nudge offset when blocked by wall or grid boundary
+    let nudgeX = 0;
+    let nudgeY = 0;
+    if (player.blockedTimer > 0 && DIRECTION_VECTORS[player.blockedDir]) {
+        const vec = DIRECTION_VECTORS[player.blockedDir];
+        const bump = Math.sin((player.blockedTimer / 0.24) * Math.PI) * 3.5;
+        nudgeX = vec.dc * bump;
+        nudgeY = vec.dr * bump;
+    }
+
+    const px = player.playerX + nudgeX;
+    const py = player.playerY + nudgeY;
+
+    ctx.save();
+    ctx.globalAlpha *= blinkAlpha;
+
+    // 1. Glowing movement trail behind the player marker
+    for (const point of player.trail) {
+        const alpha = Math.max(0, point.life / point.maxLife);
+        ctx.fillStyle = `rgba(34, 211, 238, ${alpha * 0.45})`;
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, 3 + alpha * 3, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // 2. Blocked collision feedback ring (orange/amber flash)
+    if (player.blockedTimer > 0) {
+        const blockAlpha = player.blockedTimer / 0.24;
+        ctx.strokeStyle = `rgba(249, 115, 22, ${blockAlpha * 0.9})`;
+        ctx.shadowColor = "rgba(249, 115, 22, 0.9)";
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(px, py, 14 + (1 - blockAlpha) * 6, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+
+    // 3. Orbiting plasma particles
+    for (const p of player.plasmaParticles) {
+        const ox = px + Math.cos(p.angle) * p.radius;
+        const oy = py + Math.sin(p.angle) * p.radius;
+        ctx.fillStyle = "rgba(186, 245, 255, 0.85)";
+        ctx.beginPath();
+        ctx.arc(ox, oy, p.size, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // 4. Rotating outer neon energy ring (segmented arcs)
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(player.ringAngle);
+    ctx.strokeStyle = `rgba(34, 211, 238, ${0.75 + pulse * 0.25})`;
+    ctx.shadowColor = "rgba(34, 211, 238, 0.95)";
+    ctx.shadowBlur = 12;
+    ctx.lineWidth = 2;
+
+    for (let i = 0; i < 2; i++) {
+        const startAngle = i * Math.PI + 0.25;
+        ctx.beginPath();
+        ctx.arc(0, 0, 10.5, startAngle, startAngle + Math.PI - 0.5);
+        ctx.stroke();
+    }
+    ctx.restore();
+
+    // 5. Direction indicator chevron when a direction is active
+    const dirVec = DIRECTION_VECTORS[player.playerDirection];
+    if (dirVec) {
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(dirVec.angle);
+        ctx.fillStyle = "#e0f2fe";
+        ctx.shadowColor = "rgba(56, 189, 248, 0.9)";
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.moveTo(15, 0);
+        ctx.lineTo(10, -3.5);
+        ctx.lineTo(10, 3.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+    }
+
+    // 6. Bright cyan glowing circular plasma core
+    const coreGrad = ctx.createRadialGradient(px, py, 1, px, py, 8.5 + pulse * 1.5);
+    coreGrad.addColorStop(0, "#ffffff");
+    coreGrad.addColorStop(0.45, "#67e8f9");
+    coreGrad.addColorStop(0.85, "rgba(34, 211, 238, 0.65)");
+    coreGrad.addColorStop(1, "rgba(34, 211, 238, 0)");
+
+    ctx.fillStyle = coreGrad;
+    ctx.shadowColor = "rgba(34, 211, 238, 0.95)";
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.arc(px, py, 8.5 + pulse * 1.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+}
+
+/**
+ * Renders glowing territory capture wave, newly captured cell highlights,
+ * and burst plasma particles (Step 7 active gameplay effects).
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawTerritoryCaptureEffects(ctx = engine.ctx) {
+    ctx.save();
+
+    // 1. Highlight newly captured cells & expanding cyan energy wave
+    if (territoryState.captureAnimTimer > 0) {
+        const progress = 1 - territoryState.captureAnimTimer / territoryState.captureAnimDuration;
+        const fade = Math.max(0, 1 - progress);
+
+        for (const cell of territoryState.recentCells) {
+            ctx.fillStyle = `rgba(103, 232, 249, ${fade * 0.42})`;
+            ctx.fillRect(cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2);
+        }
+
+        const radius = progress * territoryState.waveMaxRadius;
+        ctx.strokeStyle = `rgba(34, 211, 238, ${fade * 0.85})`;
+        ctx.shadowColor = "rgba(34, 211, 238, 0.95)";
+        ctx.shadowBlur = 14;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(territoryState.waveCenterX, territoryState.waveCenterY, radius, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+
+    // 2. Capture burst plasma particles
+    for (const p of territoryState.captureParticles) {
+        const alpha = Math.max(0, p.life / p.maxLife);
+        ctx.fillStyle = `rgba(165, 243, 252, ${alpha})`;
+        ctx.shadowColor = "rgba(34, 211, 238, 0.85)";
+        ctx.shadowBlur = 6;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Renders damage sparks, red-orange screen flash, and shockwave ring on hit.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawDamageEffects(ctx = engine.ctx) {
+    ctx.save();
+
+    // 1. Damage burst spark particles
+    for (const p of healthState.damageParticles) {
+        const alpha = Math.max(0, p.life / p.maxLife);
+        ctx.fillStyle = `rgba(${p.color}, ${alpha})`;
+        ctx.shadowColor = `rgba(${p.color}, 0.9)`;
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // 2. Red-orange shockwave ring around player during damage animation
+    if (healthState.damageAnimationTimer > 0) {
+        const progress = 1 - healthState.damageAnimationTimer / 0.45;
+        const alpha = Math.max(0, 1 - progress);
+        ctx.strokeStyle = `rgba(249, 115, 22, ${alpha * 0.95})`;
+        ctx.shadowColor = "rgba(239, 68, 68, 0.9)";
+        ctx.shadowBlur = 14;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(player.playerX, player.playerY, 10 + progress * 26, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+
+    // 3. Brief red-orange screen flash vignette over the arena
+    if (healthState.screenFlashTimer > 0) {
+        const flashAlpha = (healthState.screenFlashTimer / 0.35) * 0.28;
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = `rgba(239, 68, 68, ${flashAlpha})`;
+        ctx.fillRect(0, 0, GAME_CONFIG.logicalWidth, GAME_CONFIG.logicalHeight);
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Draws futuristic energy life indicators in the top HUD and the GAME OVER overlay
+ * with final score, territory percentage, and clickable Restart Level button.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function updateLivesHUD(ctx = engine.ctx) {
+    const hudY = 18;
+    const startX = 900;
+    const spacing = 16;
+
+    ctx.save();
+
+    // Futuristic energy shield/heart diamond indicators for lives
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    ctx.font = '600 10.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#93c5fd";
+    ctx.fillText("LIVES:", startX - 10, hudY);
+
+    for (let i = 0; i < healthState.maxPlayerLives; i++) {
+        const lx = startX + i * spacing;
+        const isAlive = i < healthState.playerLives;
+        const isRecentlyLost = !isAlive && i === healthState.playerLives && healthState.lifeLossAnimTimer > 0;
+
+        ctx.save();
+        ctx.translate(lx, hudY);
+
+        if (isAlive) {
+            ctx.fillStyle = "#38bdf8";
+            ctx.strokeStyle = "#bae6fd";
+            ctx.shadowColor = "rgba(56, 189, 248, 0.9)";
+            ctx.shadowBlur = 8;
+        } else if (isRecentlyLost) {
+            const flash = 0.5 + 0.5 * Math.sin(healthState.lifeLossAnimTimer * 26);
+            ctx.fillStyle = `rgba(239, 68, 68, ${flash})`;
+            ctx.strokeStyle = "#fca5a5";
+            ctx.shadowColor = "rgba(239, 68, 68, 0.95)";
+            ctx.shadowBlur = 10;
+        } else {
+            ctx.fillStyle = "rgba(30, 41, 59, 0.7)";
+            ctx.strokeStyle = "rgba(100, 116, 139, 0.5)";
+            ctx.shadowBlur = 0;
+        }
+
+        // Futuristic energy diamond icon
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(0, -5.5);
+        ctx.lineTo(5.5, 0);
+        ctx.lineTo(0, 5.5);
+        ctx.lineTo(-5.5, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+    }
+
+    // GAME OVER overlay screen when playerLives reaches zero
+    if (gameState.isGameOver) {
+        const cx = GRID_LAYOUT.x + GRID_LAYOUT.size / 2;
