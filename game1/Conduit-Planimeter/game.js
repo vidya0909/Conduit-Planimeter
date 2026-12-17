@@ -6510,3 +6510,410 @@ function setMusicScene(track) {
     audioState.desiredTrack = track;
     if (audioState.context && audioState.context.state === "running") {
         startBackgroundMusic(track);
+    }
+}
+
+function startBackgroundMusic(track) {
+    if (!audioState.context || audioState.context.state !== "running" || audioState.activeTrack === track) return;
+    stopBackgroundMusic();
+
+    const roots = {
+        menu: 55,
+        level1: 65.41,
+        level2: 73.42,
+        level3: 58.27,
+        level4: 49,
+        level5: 41.2
+    };
+    const root = roots[track] || roots.menu;
+    const now = audioState.context.currentTime;
+    for (const [frequency, type, volume] of [
+        [root, "sine", 0.34],
+        [root * 1.5, "triangle", 0.12]
+    ]) {
+        const oscillator = audioState.context.createOscillator();
+        const gain = audioState.context.createGain();
+        oscillator.type = type;
+        oscillator.frequency.setValueAtTime(frequency, now);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(volume, now + 1.4);
+        oscillator.connect(gain);
+        gain.connect(audioState.musicGain);
+        oscillator.start(now);
+        audioState.musicNodes.push({ oscillator, gain });
+    }
+    audioState.activeTrack = track;
+}
+
+function stopBackgroundMusic() {
+    if (!audioState.context) return;
+    const now = audioState.context.currentTime;
+    for (const node of audioState.musicNodes) {
+        try {
+            node.gain.gain.cancelScheduledValues(now);
+            node.gain.gain.setTargetAtTime(0.0001, now, 0.05);
+            node.oscillator.stop(now + 0.2);
+        } catch (error) {
+            console.warn("An ambient music voice could not be stopped cleanly.", error);
+        }
+    }
+    audioState.musicNodes = [];
+    audioState.activeTrack = "";
+}
+
+function playSoundEffect(effect) {
+    if (!audioState.context || audioState.context.state !== "running" || settingsState.muted || settingsState.sfxVolume <= 0) return;
+    const profiles = {
+        move: { frequency: 520, endFrequency: 420, duration: 0.045, volume: 0.16, type: "sine" },
+        trace: { frequency: 280, endFrequency: 680, duration: 0.15, volume: 0.24, type: "triangle" },
+        capture: { frequency: 520, endFrequency: 920, duration: 0.42, volume: 0.3, type: "sine", harmony: 1.25 },
+        damage: { frequency: 220, endFrequency: 75, duration: 0.2, volume: 0.3, type: "sawtooth" },
+        warning: { frequency: 480, endFrequency: 720, duration: 0.18, volume: 0.17, type: "square" },
+        surge: { frequency: 120, endFrequency: 260, duration: 0.22, volume: 0.2, type: "sawtooth" },
+        reactor: { frequency: 110, endFrequency: 55, duration: 0.8, volume: 0.3, type: "sine", harmony: 1.5 },
+        ui: { frequency: 650, endFrequency: 880, duration: 0.07, volume: 0.12, type: "sine" },
+        level: { frequency: 440, endFrequency: 660, duration: 0.36, volume: 0.22, type: "triangle", harmony: 1.5 },
+        gameover: { frequency: 260, endFrequency: 65, duration: 0.72, volume: 0.3, type: "sawtooth" },
+        victory: { frequency: 523, endFrequency: 1046, duration: 1.15, volume: 0.32, type: "sine", harmony: 1.25 },
+        achievement: { frequency: 740, endFrequency: 990, duration: 0.24, volume: 0.18, type: "triangle" }
+    };
+    const profile = profiles[effect];
+    if (!profile) return;
+
+    try {
+        const now = audioState.context.currentTime;
+        const voices = profile.harmony ? [1, profile.harmony] : [1];
+        for (const multiplier of voices) {
+            const oscillator = audioState.context.createOscillator();
+            const gain = audioState.context.createGain();
+            oscillator.type = profile.type;
+            oscillator.frequency.setValueAtTime(profile.frequency * multiplier, now);
+            oscillator.frequency.exponentialRampToValueAtTime(
+                Math.max(1, profile.endFrequency * multiplier),
+                now + profile.duration
+            );
+            gain.gain.setValueAtTime(0.0001, now);
+            gain.gain.linearRampToValueAtTime(profile.volume / voices.length, now + 0.012);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + profile.duration);
+            oscillator.connect(gain);
+            gain.connect(audioState.sfxGain);
+            oscillator.start(now);
+            oscillator.stop(now + profile.duration + 0.02);
+        }
+    } catch (error) {
+        console.warn("A synthesized sound effect could not be played.", error);
+    }
+}
+
+/**
+ * Plays a short synthesized electrical shock sound effect if sound is enabled
+ * and audio context is already unlocked by a user gesture.
+ */
+function playDamageSound() {
+    playSoundEffect("damage");
+}
+
+/**
+ * Checks collision between the player's plasma core and a single surge's solid core
+ * (oriented capsule/box excluding outer visual glow).
+ * @param {object} surge
+ * @returns {boolean}
+ */
+function checkCollisionBetweenPlayerAndSurge(surge) {
+    if (!surge || !surge.active) {
+        return false;
+    }
+
+    const playerHitRadius = 7.5;
+    const halfLen = (surge.length * 0.68) / 2;
+    const halfWidth = (surge.width * 0.55) / 2;
+
+    const dx = player.playerX - surge.x;
+    const dy = player.playerY - surge.y;
+
+    // Project onto surge local axes (along movement direction & perpendicular)
+    const dirX = surge.direction.dx;
+    const dirY = surge.direction.dy;
+    const localAlong = dx * dirX + dy * dirY;
+    const localPerp = -dx * dirY + dy * dirX;
+
+    const clampedAlong = Math.max(-halfLen, Math.min(halfLen, localAlong));
+    const clampedPerp = Math.max(-halfWidth, Math.min(halfWidth, localPerp));
+
+    const distX = localAlong - clampedAlong;
+    const distY = localPerp - clampedPerp;
+
+    return distX * distX + distY * distY <= playerHitRadius * playerHitRadius;
+}
+
+/**
+ * Checks all active surges for collision with the player.
+ * @returns {object|null} First colliding surge, or null if clear.
+ */
+function checkAllSurgeCollisions() {
+    if (!canAcceptGameplayInput() || healthState.isPlayerInvulnerable) {
+        return null;
+    }
+
+    for (const surge of surges) {
+        if (checkCollisionBetweenPlayerAndSurge(surge)) {
+            return surge;
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Runs surge collision detection and applies player damage on contact.
+ * @returns {boolean} True if a collision triggered damage.
+ */
+function checkPlayerSurgeCollision() {
+    const hitSurge = checkAllSurgeCollisions();
+    if (!hitSurge) {
+        return false;
+    }
+
+    playSoundEffect("surge");
+    damagePlayer(hitSurge);
+    return true;
+}
+
+/**
+ * Activates temporary 2-second invulnerability with blinking visual feedback.
+ */
+function activateInvulnerability() {
+    healthState.isPlayerInvulnerable = true;
+    healthState.invulnerabilityTimer = healthState.damageCooldown;
+}
+
+/**
+ * Updates invulnerability countdown, damage flash/shake timers, and spark particles.
+ * @param {number} deltaTime
+ */
+function updateInvulnerability(deltaTime) {
+    if (healthState.isPlayerInvulnerable) {
+        healthState.invulnerabilityTimer = Math.max(0, healthState.invulnerabilityTimer - deltaTime);
+        if (healthState.invulnerabilityTimer === 0) {
+            healthState.isPlayerInvulnerable = false;
+            healthState.isPlayerDamaged = false;
+        }
+    }
+
+    if (healthState.damageAnimationTimer > 0) {
+        healthState.damageAnimationTimer = Math.max(0, healthState.damageAnimationTimer - deltaTime);
+        if (healthState.damageAnimationTimer === 0 && !healthState.isPlayerInvulnerable) {
+            healthState.isPlayerDamaged = false;
+        }
+    }
+
+    if (healthState.screenFlashTimer > 0) {
+        healthState.screenFlashTimer = Math.max(0, healthState.screenFlashTimer - deltaTime);
+    }
+
+    if (settingsState.screenShake && healthState.screenShakeTimer > 0) {
+        healthState.screenShakeTimer = Math.max(0, healthState.screenShakeTimer - deltaTime);
+    }
+
+    if (healthState.lifeLossAnimTimer > 0) {
+        healthState.lifeLossAnimTimer = Math.max(0, healthState.lifeLossAnimTimer - deltaTime);
+    }
+
+    for (let i = healthState.damageParticles.length - 1; i >= 0; i--) {
+        const p = healthState.damageParticles[i];
+        p.x += p.vx * deltaTime;
+        p.y += p.vy * deltaTime;
+        p.life -= deltaTime;
+        if (p.life <= 0) {
+            healthState.damageParticles.splice(i, 1);
+        }
+    }
+}
+
+/**
+ * Pushes the player safely one grid cell away from the colliding surge,
+ * respecting grid boundaries and WALL cells.
+ * @param {object} surge
+ * @returns {boolean} True if knockback stepped to a safe neighbor cell.
+ */
+function applyPlayerKnockback(surge) {
+    const dx = surge ? player.playerX - surge.x : 0;
+    const dy = surge ? player.playerY - surge.y : 0;
+
+    // Build candidate cardinal push directions ordered away from the surge
+    const candidates = [];
+    if (Math.abs(dx) >= Math.abs(dy)) {
+        candidates.push(dx >= 0 ? "RIGHT" : "LEFT");
+        candidates.push(dy >= 0 ? "DOWN" : "UP");
+        candidates.push(dy >= 0 ? "UP" : "DOWN");
+        candidates.push(dx >= 0 ? "LEFT" : "RIGHT");
+    } else {
+        candidates.push(dy >= 0 ? "DOWN" : "UP");
+        candidates.push(dx >= 0 ? "RIGHT" : "LEFT");
+        candidates.push(dx >= 0 ? "LEFT" : "RIGHT");
+        candidates.push(dy >= 0 ? "UP" : "DOWN");
+    }
+
+    for (const dir of candidates) {
+        const vec = DIRECTION_VECTORS[dir];
+        const nr = player.playerRow + vec.dr;
+        const nc = player.playerCol + vec.dc;
+        if (!checkPlayerCollision(nr, nc)) {
+            const prevCell = grid[player.playerRow] && grid[player.playerRow][player.playerCol];
+            if (prevCell) {
+                prevCell.type = prevCell.isCaptured ? CELL_TYPES.CAPTURED : CELL_TYPES.EMPTY;
+                prevCell.isOccupied = false;
+            }
+
+            const nextCell = grid[nr][nc];
+            nextCell.type = CELL_TYPES.PLAYER;
+            nextCell.isOccupied = true;
+
+            player.playerRow = nr;
+            player.playerCol = nc;
+            player.playerDirection = dir;
+            player.startX = player.playerX;
+            player.startY = player.playerY;
+            player.targetX = nextCell.x + nextCell.width / 2;
+            player.targetY = nextCell.y + nextCell.height / 2;
+            player.moveProgress = 0;
+            player.isMoving = true;
+
+            gameState.playerPosition = {
+                row: nr,
+                col: nc,
+                x: player.playerX,
+                y: player.playerY
+            };
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Applies damage to the player upon surge collision: decrements 1 life,
+ * cancels active tracing safely without altering captured territory/score,
+ * spawns damage effects, activates 2s invulnerability, and applies knockback.
+ * @param {object} surge - Surge or reactor hazard used for knockback direction.
+ * @param {string} [damageSource="SURGE"]
+ * @returns {boolean}
+ */
+function damagePlayer(surge, damageSource = "SURGE") {
+    if (healthState.isPlayerInvulnerable || healthState.playerLives <= 0 || gameState.isGameOver) {
+        return false;
+    }
+
+    healthState.playerLives = Math.max(0, healthState.playerLives - 1);
+    gameState.lives = healthState.playerLives;
+    healthState.playerHealth = Math.round((healthState.playerLives / healthState.maxPlayerLives) * 100);
+
+    healthState.isPlayerDamaged = true;
+    healthState.damageAnimationTimer = 0.45;
+    healthState.screenFlashTimer = 0.35;
+    healthState.screenShakeTimer = 0.28;
+    healthState.lifeLossAnimTimer = 0.65;
+
+    // Spawn red-orange, cyan, and white electrical damage sparks
+    const colors = ["248, 113, 113", "251, 146, 60", "103, 232, 249", "255, 255, 255"];
+    for (let i = 0; i < 16; i++) {
+        const angle = (Math.PI * 2 * i) / 16 + (Math.random() - 0.5) * 0.3;
+        const spd = 45 + Math.random() * 85;
+        healthState.damageParticles.push({
+            x: player.playerX,
+            y: player.playerY,
+            vx: Math.cos(angle) * spd,
+            vy: Math.sin(angle) * spd,
+            life: 0.45 + Math.random() * 0.2,
+            maxLife: 0.65,
+            size: 1.6 + Math.random() * 1.8,
+            color: colors[i % colors.length]
+        });
+    }
+
+    playDamageSound();
+
+    // Safely cancel active trace without altering captured territory or score
+    if (traceState.isTracing) {
+        traceState.failedPath = traceState.path.map((pt) => ({ ...pt }));
+        traceState.failureTimer = 0.55;
+        resetTracePath();
+        player.mode = "NORMAL";
+    }
+
+    showStatusNotice(`${damageSource} HIT! ${healthState.playerLives} ${healthState.playerLives === 1 ? "LIFE" : "LIVES"} LEFT`);
+    setTraceFeedback(`${damageSource} COLLISION â€” SHIELD DAMAGED`, "ERROR", 2.0);
+
+    if (checkDefeatCondition()) {
+        return true;
+    }
+
+    activateInvulnerability();
+    applyPlayerKnockback(surge);
+    return true;
+}
+
+/**
+ * Checks whether playerLives has reached zero and triggers Game Over if so.
+ * @returns {boolean}
+ */
+function checkDefeatCondition() {
+    if (healthState.playerLives <= 0) {
+        triggerGameOver();
+        return true;
+    }
+    return false;
+}
+
+/**
+ * Enters the Game Over state, halting movement, tracing, and updates.
+ */
+function triggerGameOver() {
+    gameState.isGameOver = true;
+    gameState.gameRunning = false;
+    player.status = "OFFLINE";
+    player.isMoving = false;
+    player.mode = "NORMAL";
+    territoryState.animatedPercentage = territoryState.capturedPercentage;
+    resetTracePath();
+    clearInputState();
+    playSoundEffect("gameover");
+    showStatusNotice("SYSTEM FAILURE â€” GAME OVER");
+}
+
+/**
+ * Initializes the moving electrical surge system for the current level.
+ */
+function initializeSurges() {
+    surges = [];
+    nextSurgeCounter = 1;
+    configureSurgesForLevel(gameState.currentLevel);
+}
+
+/**
+ * Converts a grid waypoint { row, col } to logical pixel coordinates.
+ * @param {{row: number, col: number}} wp
+ * @returns {{row: number, col: number, x: number, y: number}}
+ */
+function resolveSurgeWaypoint(wp) {
+    const clampedRow = Math.max(0, Math.min(GRID_LAYOUT.rows - 1, wp.row));
+    const clampedCol = Math.max(0, Math.min(GRID_LAYOUT.cols - 1, wp.col));
+    const cell = grid[clampedRow] && grid[clampedRow][clampedCol];
+    return {
+        row: clampedRow,
+        col: clampedCol,
+        x: cell ? cell.x + cell.width / 2 : GRID_LAYOUT.x + (clampedCol + 0.5) * GRID_LAYOUT.cellSize,
+        y: cell ? cell.y + cell.height / 2 : GRID_LAYOUT.y + (clampedRow + 0.5) * GRID_LAYOUT.cellSize
+    };
+}
+
+/**
+ * Checks whether a grid cell is safe for spawning a surge (not a WALL,
+ * not the player's current cell, and not overlapping an existing surge start).
+ * @param {number} row
+ * @param {number} col
+ * @returns {boolean}
+ */
+function isValidSurgeSpawnCell(row, col) {
+    const cell = grid[row] && grid[row][col];
