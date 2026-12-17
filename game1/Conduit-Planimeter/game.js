@@ -3254,3 +3254,410 @@ function loadGameProgress() {
                 }
             }
         }
+        progressState.totalScore = Number.isFinite(Number(saved.totalScore))
+            ? Math.max(0, Math.floor(Number(saved.totalScore)))
+            : 0;
+        if (Array.isArray(saved.achievements)) {
+            progressState.achievements = Array.from(new Set(
+                saved.achievements.filter((id) => Object.prototype.hasOwnProperty.call(ACHIEVEMENT_DEFINITIONS, id))
+            ));
+        }
+
+        const preferences = saved.settings;
+        if (preferences && typeof preferences === "object") {
+            settingsState.masterVolume = clampSetting(preferences.masterVolume, settingsState.masterVolume);
+            settingsState.musicVolume = clampSetting(preferences.musicVolume, settingsState.musicVolume);
+            settingsState.sfxVolume = clampSetting(preferences.sfxVolume, settingsState.sfxVolume);
+            settingsState.muted = typeof preferences.muted === "boolean" ? preferences.muted : settingsState.muted;
+            settingsState.tutorialHints = typeof preferences.tutorialHints === "boolean"
+                ? preferences.tutorialHints
+                : settingsState.tutorialHints;
+            settingsState.screenShake = typeof preferences.screenShake === "boolean"
+                ? preferences.screenShake
+                : settingsState.screenShake;
+            settingsState.visualEffects = typeof preferences.visualEffects === "boolean"
+                ? preferences.visualEffects
+                : settingsState.visualEffects;
+        }
+        gameState.completedGame = progressState.completedLevels.includes(5);
+        gameState.soundEnabled = !settingsState.muted;
+    } catch (error) {
+        console.warn("Saved Conduit Planimeter progress could not be loaded; defaults are active.", error);
+    }
+}
+
+/**
+ * Persists unlocks, completed levels, scores, achievements, and preferences.
+ */
+function saveGameProgress() {
+    const progress = {
+        unlockedLevel: Math.max(1, Math.min(5, gameState.unlockedLevel)),
+        completedLevels: progressState.completedLevels.slice().sort((a, b) => a - b),
+        bestScores: { ...progressState.bestScores },
+        totalScore: progressState.totalScore,
+        achievements: progressState.achievements.slice(),
+        completedGame: progressState.completedLevels.includes(5),
+        settings: {
+            masterVolume: settingsState.masterVolume,
+            musicVolume: settingsState.musicVolume,
+            sfxVolume: settingsState.sfxVolume,
+            muted: settingsState.muted,
+            tutorialHints: settingsState.tutorialHints,
+            screenShake: settingsState.screenShake,
+            visualEffects: settingsState.visualEffects
+        }
+    };
+    try {
+        window.localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(progress));
+        gameState.completedGame = progress.completedGame;
+    } catch (error) {
+        console.error("Unable to save Conduit Planimeter progress.", error);
+        showStatusNotice("PROGRESS COULD NOT BE SAVED");
+    }
+}
+
+function recordLevelCompletion(level) {
+    if (!progressState.completedLevels.includes(level)) {
+        progressState.completedLevels.push(level);
+        progressState.completedLevels.sort((a, b) => a - b);
+    }
+    const score = Math.max(0, Math.floor(territoryState.currentScore));
+    progressState.bestScores[level] = Math.max(progressState.bestScores[level] || 0, score);
+    progressState.totalScore += score;
+    gameState.unlockedLevel = Math.max(gameState.unlockedLevel, Math.min(5, level + 1));
+
+    const achievementByLevel = {
+        2: "voltageSurvivor",
+        3: "shadowExplorer",
+        4: "overloadBreaker",
+        5: "plasmaChampion"
+    };
+    if (achievementByLevel[level]) unlockAchievement(achievementByLevel[level]);
+    if (level === 5) gameState.completedGame = true;
+    saveGameProgress();
+}
+
+function unlockAchievement(id) {
+    if (!ACHIEVEMENT_DEFINITIONS[id] || progressState.achievements.includes(id)) {
+        return false;
+    }
+    progressState.achievements.push(id);
+    uiState.achievementQueue.push(id);
+    saveGameProgress();
+    playSoundEffect("achievement");
+    return true;
+}
+
+function updateAchievementToast(deltaTime) {
+    if (uiState.achievementTimer > 0) {
+        uiState.achievementTimer = Math.max(0, uiState.achievementTimer - deltaTime);
+        if (uiState.achievementTimer === 0) uiState.activeAchievement = null;
+    }
+    if (!uiState.activeAchievement && uiState.achievementQueue.length > 0) {
+        uiState.activeAchievement = uiState.achievementQueue.shift();
+        uiState.achievementTimer = 4;
+    }
+}
+
+function drawAchievementToast(ctx = engine.ctx) {
+    const definition = ACHIEVEMENT_DEFINITIONS[uiState.activeAchievement];
+    if (!definition || uiState.achievementTimer <= 0) return;
+    const x = GAME_CONFIG.logicalWidth - 360;
+    const y = 82;
+    const alpha = Math.min(1, uiState.achievementTimer, (4 - uiState.achievementTimer) * 4);
+    ctx.save();
+    ctx.globalAlpha *= Math.max(0.25, alpha);
+    drawMetallicPanel(ctx, x, y, 330, 58, "rgba(5, 23, 43, 0.96)", "#22d3ee");
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.font = '700 11px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#67e8f9";
+    ctx.fillText(`ACHIEVEMENT UNLOCKED: ${definition.title}`, x + 14, y + 20);
+    ctx.font = '500 10px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#dbeafe";
+    ctx.fillText(definition.description, x + 14, y + 41);
+    ctx.restore();
+}
+
+/**
+ * Creates the 20x20 2D grid array (400 individually addressable cells)
+ * and places static metallic substation wall barriers.
+ */
+function createGrid() {
+    const { x, y, rows, cols, cellSize } = GRID_LAYOUT;
+    grid = [];
+
+    for (let row = 0; row < rows; row++) {
+        const rowCells = [];
+        for (let col = 0; col < cols; col++) {
+            rowCells.push({
+                row,
+                col,
+                x: x + col * cellSize,
+                y: y + row * cellSize,
+                width: cellSize,
+                height: cellSize,
+                type: CELL_TYPES.EMPTY,
+                obstacleKind: null,
+                isVisible: true,
+                isOccupied: false,
+                isCaptured: false,
+                visibilityState: VISIBILITY_STATES.VISIBLE,
+                isDiscovered: false,
+                isCurrentlyVisible: true
+            });
+        }
+        grid.push(rowCells);
+    }
+
+    // Populate static metallic substation wall blocks (minimal set for Level 1 Training Chamber)
+    const wallCoords = gameState.currentLevel === 1 ? LEVEL1_WALL_CELLS : INITIAL_WALL_CELLS;
+    for (const [wRow, wCol] of wallCoords) {
+        if (grid[wRow] && grid[wRow][wCol]) {
+            grid[wRow][wCol].type = CELL_TYPES.WALL;
+            grid[wRow][wCol].isOccupied = true;
+        }
+    }
+
+    if (gameState.currentLevel === 4) {
+        createLevel4Obstacles();
+    }
+}
+
+/**
+ * Initializes the plasma-conduit planimeter player near the center of the grid
+ * and marks its starting grid cell.
+ */
+function createPlayer(startRow = 10, startCol = 10) {
+    const startCell = grid[startRow][startCol];
+
+    player.playerRow = startRow;
+    player.playerCol = startCol;
+    player.playerSpeed = inputSettings.movementAnimationSpeed;
+    player.playerX = startCell.x + startCell.width / 2;
+    player.playerY = startCell.y + startCell.height / 2;
+    player.startX = player.playerX;
+    player.startY = player.playerY;
+    player.targetX = player.playerX;
+    player.targetY = player.playerY;
+    player.playerDirection = "IDLE";
+    player.isMoving = false;
+    player.mode = "NORMAL";
+    player.moveProgress = 1;
+    player.blockedTimer = 0;
+    player.trail = [];
+
+    resetTracePath();
+    traceState.closingPoint = null;
+    traceState.closingTimer = 0;
+    traceState.completedPath = [];
+    traceState.failedPath = [];
+    traceState.failureTimer = 0;
+    traceState.feedbackMessage = "";
+    traceState.feedbackTimer = 0;
+
+    resetAreaState();
+
+    // Orbiting micro-plasma particles around the player core
+    player.plasmaParticles = [];
+    for (let i = 0; i < 6; i++) {
+        player.plasmaParticles.push({
+            angle: (Math.PI * 2 * i) / 6,
+            radius: 10 + (i % 2) * 3,
+            speed: 2.2 + (i % 3) * 0.6,
+            size: 1.4 + (i % 2) * 0.6
+        });
+    }
+
+    startCell.type = CELL_TYPES.PLAYER;
+    startCell.isOccupied = true;
+
+    gameState.playerPosition = {
+        row: startRow,
+        col: startCol,
+        x: player.playerX,
+        y: player.playerY
+    };
+}
+
+/**
+ * Checks if moving to (targetRow, targetCol) collides with grid boundaries or a WALL cell.
+ * @param {number} targetRow
+ * @param {number} targetCol
+ * @returns {boolean} True if blocked, false if valid.
+ */
+function checkPlayerCollision(targetRow, targetCol) {
+    if (
+        targetRow < 0 ||
+        targetRow >= GRID_LAYOUT.rows ||
+        targetCol < 0 ||
+        targetCol >= GRID_LAYOUT.cols
+    ) {
+        return true;
+    }
+
+    return checkObstacleCollision(targetRow, targetCol);
+}
+
+/**
+ * Returns whether a grid position is occupied by a static obstacle.
+ * @param {number} row
+ * @param {number} col
+ * @returns {boolean}
+ */
+function checkObstacleCollision(row, col) {
+    const cell = grid[row] && grid[row][col];
+    return !cell || cell.type === CELL_TYPES.WALL;
+}
+
+/**
+ * Checks if gameplay input is currently allowed (not paused, not game over/victory).
+ * @returns {boolean}
+ */
+function canAcceptGameplayInput() {
+    return (
+        uiState.screen === "GAME" &&
+        !level1State.showIntro &&
+        !level2State.showIntro &&
+        !level3State.showIntro &&
+        !level4State.showIntro &&
+        !level5State.showIntro &&
+        gameState.gameRunning &&
+        !gameState.gamePaused &&
+        !gameState.isGameOver &&
+        !gameState.isVictory
+    );
+}
+
+/**
+ * Registers keyboard and mouse event listeners safely without duplicates.
+ */
+function initializeInput() {
+    const canvas = engine.canvas;
+    if (!canvas) {
+        return;
+    }
+
+    // Remove existing listeners first to prevent duplicate handlers
+    window.removeEventListener("keydown", handleKeyDown);
+    window.removeEventListener("keyup", handleKeyUp);
+    window.removeEventListener("blur", clearInputState);
+    canvas.removeEventListener("mousemove", handleMouseMove);
+    canvas.removeEventListener("mouseleave", handleMouseLeave);
+    canvas.removeEventListener("click", handleMouseClick);
+
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("blur", clearInputState);
+    canvas.addEventListener("mousemove", handleMouseMove);
+    canvas.addEventListener("mouseleave", handleMouseLeave);
+    canvas.addEventListener("click", handleMouseClick);
+
+    engine.inputInitialized = true;
+}
+
+/**
+ * Clears held key states and temporary mouse hover/cursor state.
+ */
+function clearInputState() {
+    engine.activeKeys.length = 0;
+    engine.repeatTimer = 0;
+    engine.hoveredCell = null;
+    if (engine.canvas) {
+        engine.canvas.style.cursor = "default";
+    }
+}
+
+/**
+ * Toggles pause/resume state via ESC shortcut.
+ */
+function togglePause() {
+    if (uiState.screen === "PAUSE") {
+        resumeGame();
+        return;
+    }
+    if (uiState.screen !== "GAME" || !gameState.gameRunning || gameState.isGameOver || gameState.isVictory) return;
+    gameState.gamePaused = true;
+    uiState.screen = "PAUSE";
+    clearInputState();
+    player.status = "PAUSED";
+    showStatusNotice("GAME PAUSED");
+}
+
+/**
+ * Restarts the current level cleanly via R shortcut or Game Over Restart button.
+ */
+function restartLevel() {
+    restartCurrentLevel();
+}
+
+/**
+ * Restarts the current level, restoring 3 lives, clearing damage/invulnerability,
+ * resetting player, traces, territory, and hazards while keeping unlocked levels.
+ */
+function restartCurrentLevel() {
+    if (gameState.currentLevel === 1) {
+        restartLevel1();
+        return;
+    }
+    if (gameState.currentLevel === 2) {
+        restartLevel2();
+        return;
+    }
+    if (gameState.currentLevel === 3) {
+        restartLevel3();
+        return;
+    }
+    if (gameState.currentLevel === 4) {
+        restartLevel4();
+        return;
+    }
+    if (gameState.currentLevel === 5) {
+        restartLevel5();
+        return;
+    }
+
+    clearInputState();
+    engine.selectedCell = null;
+    engine.invalidCell = null;
+    engine.invalidCellTimer = 0;
+
+    inputSettings.movementAnimationSpeed = 8.5;
+    gameState.gameRunning = true;
+    gameState.gamePaused = false;
+    gameState.isGameOver = false;
+    gameState.isVictory = false;
+    player.status = "ACTIVE";
+
+    initializeHealthSystem();
+    resetTerritoryState(true);
+    createGrid();
+    createPlayer();
+    resetSpotlight();
+    resetVisibility();
+    resetSurges();
+    resizeGrid();
+    showStatusNotice(`LEVEL ${gameState.currentLevel} RESTARTED`);
+}
+
+/**
+ * Advances to the next unlocked level after completing the current territory target.
+ */
+function advanceToNextLevel() {
+    if (!territoryState.levelCompleted) {
+        return;
+    }
+
+    if (gameState.currentLevel === 5) {
+        return;
+    }
+
+    const maxDefinedLevel = 5;
+    gameState.currentLevel = Math.min(maxDefinedLevel, gameState.currentLevel + 1);
+    gameState.unlockedLevel = Math.max(gameState.unlockedLevel, gameState.currentLevel);
+
+    if (gameState.currentLevel === 2) {
+        clearInputState();
+        engine.selectedCell = null;
+        engine.invalidCell = null;
+        engine.invalidCellTimer = 0;
