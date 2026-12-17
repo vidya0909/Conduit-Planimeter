@@ -2033,3 +2033,410 @@ function initializeLevel4() {
     level3State.showComplete = false;
     level4State.showIntro = true;
     level4State.showComplete = false;
+    level5State.showIntro = false;
+    level5State.finalVictory = false;
+    gameState.gameRunning = false;
+    player.status = "STANDBY";
+}
+
+/**
+ * Applies Level 4 player, grid, hazard, spotlight, and visibility settings.
+ */
+function configureLevel4() {
+    inputSettings.movementAnimationSpeed = LEVEL4_CONFIG.playerSpeed;
+    player.playerSpeed = LEVEL4_CONFIG.playerSpeed;
+    tutorialState.active = false;
+    level4State.surgeAlertActive = false;
+    level4State.nearestSurgeDist = Infinity;
+    level4State.visibleCellCount = 0;
+    level4State.discoveredCellCount = 0;
+    level4State.overloadPulse = 0;
+
+    initializeHealthSystem();
+    resetTerritoryState(true);
+    createGrid();
+    createPlayer();
+    configureLevel4Spotlight();
+    configureLevel4Visibility();
+    configureLevel4Surges();
+}
+
+/**
+ * Starts Level 4 gameplay from its introduction screen.
+ */
+function startLevel4() {
+    level4State.showIntro = false;
+    level4State.showComplete = false;
+    gameState.gameRunning = true;
+    gameState.gamePaused = false;
+    gameState.isGameOver = false;
+    gameState.isVictory = false;
+    player.status = "ACTIVE";
+    showStatusNotice("OVERLOAD SECTOR ACTIVE");
+}
+
+/**
+ * Configures Level 4's rotating spotlight and resets its angle.
+ */
+function configureLevel4Spotlight() {
+    setSpotlightForLevel(4);
+    spotlight.spotlightRotationSpeed = LEVEL4_CONFIG.spotlightSpeed;
+    spotlight.spotlightRadius = LEVEL4_CONFIG.spotlightRadius;
+    spotlight.spotlightConeWidth = LEVEL4_CONFIG.spotlightConeWidth;
+    spotlight.spotlightAngle = 0;
+    spotlight.pulsePhase = 0;
+    spotlight.spotlightEnabled = true;
+    spotlight.intensity = 1;
+}
+
+/**
+ * Enables Level 4 darkness and resets fog-of-war discovery.
+ */
+function configureLevel4Visibility() {
+    setVisibilityForLevel(4);
+    resetVisibility();
+}
+
+/**
+ * Recreates Level 4's four fast electrical patrols from their original paths.
+ */
+function configureLevel4Surges() {
+    nextSurgeCounter = 1;
+    configureSurgesForLevel(4);
+}
+
+/**
+ * Places predefined industrial obstacles without covering the player spawn.
+ */
+function createLevel4Obstacles() {
+    for (const obstacle of LEVEL4_OBSTACLES) {
+        const cell = grid[obstacle.row] && grid[obstacle.row][obstacle.col];
+        if (!cell || (obstacle.row === player.playerRow && obstacle.col === player.playerCol)) {
+            continue;
+        }
+        cell.type = CELL_TYPES.WALL;
+        cell.isOccupied = true;
+        cell.obstacleKind = obstacle.type;
+    }
+}
+
+/**
+ * Draws the active level's static obstacle variants with industrial treatments.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawGridObstacles(ctx = engine.ctx) {
+    const obstacles = gameState.currentLevel === 4
+        ? LEVEL4_OBSTACLES
+        : gameState.currentLevel === 5
+            ? LEVEL5_OBSTACLES
+            : null;
+    if (!obstacles) {
+        return;
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(engine.elapsedTime * 5);
+    for (const obstacle of obstacles) {
+        const cell = grid[obstacle.row] && grid[obstacle.row][obstacle.col];
+        if (!cell || !cell.isVisible) {
+            continue;
+        }
+
+        const inset = 2.5;
+        const x = cell.x + inset;
+        const y = cell.y + inset;
+        const size = cell.width - inset * 2;
+        ctx.save();
+        ctx.shadowBlur = 7;
+
+        if (obstacle.type === "REACTOR_GUARD") {
+            ctx.fillStyle = "#10283b";
+            ctx.fillRect(x, y, size, size);
+            ctx.strokeStyle = `rgba(34, 211, 238, ${0.72 + pulse * 0.25})`;
+            ctx.shadowColor = "#22d3ee";
+            ctx.beginPath();
+            ctx.arc(x + size / 2, y + size / 2, size * 0.34, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.fillStyle = "#f97316";
+            ctx.beginPath();
+            ctx.arc(x + size / 2, y + size / 2, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+        } else if (obstacle.type === "BARRIER") {
+            ctx.fillStyle = "rgba(8, 24, 38, 0.98)";
+            ctx.fillRect(x, y, size, size);
+            ctx.strokeStyle = `rgba(34, 211, 238, ${0.72 + pulse * 0.25})`;
+            ctx.shadowColor = "#22d3ee";
+            ctx.strokeRect(x + 2, y + 2, size - 4, size - 4);
+            ctx.fillStyle = "rgba(34, 211, 238, 0.78)";
+            ctx.fillRect(x + 4, y + size / 2 - 1, size - 8, 2);
+        } else if (obstacle.type === "POWER") {
+            ctx.fillStyle = "#263342";
+            ctx.fillRect(x, y, size, size);
+            ctx.strokeStyle = `rgba(249, 115, 22, ${0.62 + pulse * 0.3})`;
+            ctx.shadowColor = "#f97316";
+            ctx.strokeRect(x + 2, y + 2, size - 4, size - 4);
+            ctx.fillStyle = `rgba(249, 115, 22, ${0.5 + pulse * 0.35})`;
+            ctx.fillRect(x + 5, y + 5, size - 10, 4);
+            ctx.fillRect(x + 5, y + size - 9, size - 10, 4);
+        } else if (obstacle.type === "DAMAGED") {
+            ctx.fillStyle = "#182738";
+            ctx.fillRect(x, y, size, size);
+            ctx.strokeStyle = "rgba(248, 113, 113, 0.8)";
+            ctx.shadowColor = "#f87171";
+            ctx.setLineDash([3, 2]);
+            ctx.strokeRect(x + 2, y + 2, size - 4, size - 4);
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.moveTo(x + 6, y + 5);
+            ctx.lineTo(x + size / 2 - 2, y + size / 2);
+            ctx.lineTo(x + size / 2 + 2, y + size / 2 - 3);
+            ctx.lineTo(x + size - 6, y + size - 5);
+            ctx.stroke();
+        } else {
+            ctx.fillStyle = "#26384b";
+            ctx.fillRect(x, y, size, size);
+            ctx.strokeStyle = "rgba(148, 197, 255, 0.8)";
+            ctx.shadowColor = "#38bdf8";
+            ctx.strokeRect(x + 2, y + 2, size - 4, size - 4);
+            ctx.fillStyle = "rgba(148, 197, 255, 0.45)";
+            ctx.fillRect(x + 5, y + 5, size - 10, 3);
+        }
+        ctx.restore();
+    }
+}
+
+/**
+ * Restarts Level 4 while preserving the player's highest unlocked level.
+ */
+function restartLevel4() {
+    clearInputState();
+    engine.selectedCell = null;
+    engine.invalidCell = null;
+    engine.invalidCellTimer = 0;
+    gameState.currentLevel = 4;
+    configureLevel4();
+    level1State.showIntro = false;
+    level1State.showComplete = false;
+    level2State.showIntro = false;
+    level2State.showComplete = false;
+    level3State.showIntro = false;
+    level3State.showComplete = false;
+    level4State.showIntro = false;
+    level4State.showComplete = false;
+    gameState.gameRunning = true;
+    gameState.gamePaused = false;
+    gameState.isGameOver = false;
+    gameState.isVictory = false;
+    player.status = "ACTIVE";
+    resizeGrid();
+    showStatusNotice("LEVEL 04 RESTARTED");
+}
+
+/**
+ * Restarts Level 5 without clearing previously unlocked or completed progress.
+ */
+function restartLevel5() {
+    clearInputState();
+    engine.selectedCell = null;
+    engine.invalidCell = null;
+    engine.invalidCellTimer = 0;
+    gameState.currentLevel = 5;
+    configureLevel5();
+    level1State.showIntro = false;
+    level1State.showComplete = false;
+    level2State.showIntro = false;
+    level2State.showComplete = false;
+    level3State.showIntro = false;
+    level3State.showComplete = false;
+    level4State.showIntro = false;
+    level4State.showComplete = false;
+    level5State.showIntro = false;
+    level5State.finalVictory = false;
+    level5State.showFinalMessage = false;
+    gameState.gameRunning = true;
+    gameState.gamePaused = false;
+    gameState.isGameOver = false;
+    gameState.isVictory = false;
+    player.status = "ACTIVE";
+    resizeGrid();
+    showStatusNotice("LEVEL 05 RESTARTED");
+}
+
+/**
+ * Updates Level 4 proximity warnings, visibility telemetry, and overload pulse.
+ * @param {number} deltaTime
+ */
+function updateLevel4(deltaTime) {
+    if (gameState.currentLevel !== 4 || level4State.showIntro) {
+        return;
+    }
+
+    level4State.overloadPulse += deltaTime * 5;
+    let minDist = Infinity;
+    for (const surge of surges) {
+        if (!surge.active) {
+            continue;
+        }
+        minDist = Math.min(minDist, Math.hypot(player.playerX - surge.x, player.playerY - surge.y));
+    }
+    level4State.nearestSurgeDist = minDist;
+    level4State.surgeAlertActive = minDist <= LEVEL4_CONFIG.surgeAlertRadius;
+
+    let visibleCount = 0;
+    let discoveredCount = 0;
+    for (const row of grid) {
+        for (const cell of row) {
+            if (cell.isCurrentlyVisible) visibleCount++;
+            if (cell.isDiscovered) discoveredCount++;
+        }
+    }
+    level4State.visibleCellCount = visibleCount;
+    level4State.discoveredCellCount = discoveredCount;
+}
+
+/**
+ * Draws overload beacons, animated energy rails, and proximity warning effects.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawLevel4(ctx = engine.ctx) {
+    if (gameState.currentLevel !== 4) {
+        return;
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(level4State.overloadPulse);
+    ctx.save();
+    ctx.strokeStyle = `rgba(249, 115, 22, ${0.12 + pulse * 0.18})`;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 9]);
+    ctx.lineDashOffset = -engine.elapsedTime * 28;
+    ctx.strokeRect(GRID_LAYOUT.x + 5, GRID_LAYOUT.y + 5, GRID_LAYOUT.size - 10, GRID_LAYOUT.size - 10);
+    ctx.setLineDash([]);
+
+    for (const point of [{ x: 352, y: 112 }, { x: 928, y: 112 }, { x: 352, y: 620 }, { x: 928, y: 620 }]) {
+        ctx.fillStyle = `rgba(249, 115, 22, ${0.42 + pulse * 0.45})`;
+        ctx.shadowColor = "#f97316";
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, 3 + pulse * 1.5, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    if (level4State.surgeAlertActive && !gameState.isGameOver) {
+        ctx.strokeStyle = `rgba(248, 113, 113, ${0.3 + pulse * 0.35})`;
+        ctx.shadowColor = "#f97316";
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = 4;
+        ctx.strokeRect(GRID_LAYOUT.x - 3, GRID_LAYOUT.y - 3, GRID_LAYOUT.size + 6, GRID_LAYOUT.size + 6);
+    }
+    ctx.restore();
+}
+
+/**
+ * Draws the Level 4 introduction panel, hazards, objective, and action buttons.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function showLevel4Introduction(ctx = engine.ctx) {
+    if (!level4State.showIntro || gameState.currentLevel !== 4) {
+        return;
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(engine.elapsedTime * 3);
+    const cx = GAME_CONFIG.logicalWidth / 2;
+    const boxW = 590;
+    const boxH = 420;
+    const boxX = cx - boxW / 2;
+    const boxY = (GAME_CONFIG.logicalHeight - boxH) / 2;
+    ctx.save();
+    ctx.fillStyle = "rgba(2, 5, 14, 0.84)";
+    ctx.fillRect(0, 0, GAME_CONFIG.logicalWidth, GAME_CONFIG.logicalHeight);
+    ctx.fillStyle = "rgba(11, 12, 24, 0.98)";
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+    ctx.strokeStyle = `rgba(249, 115, 22, ${0.65 + pulse * 0.3})`;
+    ctx.shadowColor = "#f97316";
+    ctx.shadowBlur = 22;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+    ctx.shadowBlur = 0;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = '700 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#fb923c";
+    ctx.fillText("LEVEL 04  â€¢  DIFFICULTY: VERY HARD", cx, boxY + 32);
+    ctx.font = '700 30px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#f0f9ff";
+    ctx.fillText(LEVEL4_CONFIG.name, cx, boxY + 67);
+    ctx.font = '400 12.5px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillText("Welcome to the Overload Sector. The substation is reaching critical voltage.", cx, boxY + 106);
+    ctx.fillText("Avoid unstable electrical surges, navigate around obstacles and capture", cx, boxY + 126);
+    ctx.fillText("territory before the entire sector becomes uncontrollable.", cx, boxY + 146);
+
+    ctx.fillStyle = "rgba(20, 25, 42, 0.9)";
+    ctx.fillRect(boxX + 46, boxY + 170, boxW - 92, 152);
+    ctx.strokeStyle = "rgba(249, 115, 22, 0.35)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(boxX + 46, boxY + 170, boxW - 92, 152);
+    ctx.textAlign = "left";
+    ctx.font = '600 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#67e8f9";
+    ctx.fillText("OBJECTIVE: Capture 50% of the grid (200 / 400 cells)", cx - 250, boxY + 192);
+    ctx.fillStyle = "#fdba74";
+    ctx.fillText("HAZARDS: Four fast electrical surges and rotating spotlight", cx - 250, boxY + 216);
+    ctx.fillStyle = "#c4b5fd";
+    ctx.fillText("VISIBILITY: Darkness, narrow light cone and fog of war", cx - 250, boxY + 240);
+    ctx.fillStyle = "#7dd3fc";
+    ctx.fillText("OBSTACLES: Metallic relays, barriers, power units and damaged conduits", cx - 250, boxY + 264);
+    ctx.fillStyle = "#93c5fd";
+    ctx.fillText("STARTING LIVES: 3", cx - 250, boxY + 292);
+
+    const btnW = 172;
+    const btnH = 40;
+    const gap = 18;
+    const startX = cx - btnW - gap / 2;
+    const menuX = cx + gap / 2;
+    const btnY = boxY + 350;
+    level4State.startButtonBounds = { x: startX, y: btnY, w: btnW, h: btnH };
+    level4State.introMenuButtonBounds = { x: menuX, y: btnY, w: btnW, h: btnH };
+    ctx.fillStyle = `rgba(194, 65, 12, ${0.48 + pulse * 0.18})`;
+    ctx.fillRect(startX, btnY, btnW, btnH);
+    ctx.strokeStyle = "#fdba74";
+    ctx.lineWidth = 1.8;
+    ctx.strokeRect(startX, btnY, btnW, btnH);
+    ctx.fillStyle = "rgba(30, 41, 59, 0.9)";
+    ctx.fillRect(menuX, btnY, btnW, btnH);
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(menuX, btnY, btnW, btnH);
+    ctx.textAlign = "center";
+    ctx.font = '700 13px "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    ctx.fillStyle = "#fff7ed";
+    ctx.fillText("START LEVEL", startX + btnW / 2, btnY + btnH / 2);
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillText("MAIN MENU", menuX + btnW / 2, btnY + btnH / 2);
+    ctx.restore();
+}
+
+/**
+ * Checks Level 4's 50% (200 cell) completion target.
+ * @returns {boolean}
+ */
+function checkLevel4Completion() {
+    return gameState.currentLevel === 4 && checkLevelCompletion();
+}
+
+/**
+ * Renders Level 4's final results and replay, next, and menu actions.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function showLevel4Complete(ctx = engine.ctx) {
+    const pulse = 0.5 + 0.5 * Math.sin(territoryState.victoryTimer * 4);
+    const cx = GRID_LAYOUT.x + GRID_LAYOUT.size / 2;
+    const cy = GRID_LAYOUT.y + GRID_LAYOUT.size / 2;
+    const boxW = 500;
+    const boxH = 272;
+    const boxX = cx - boxW / 2;
+    const boxY = cy - boxH / 2;
+    ctx.save();
+    ctx.fillStyle = "rgba(3, 12, 28, 0.97)";
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+    ctx.strokeStyle = `rgba(52, 211, 153, ${0.7 + pulse * 0.25})`;
+    ctx.shadowColor = "#34d399";
