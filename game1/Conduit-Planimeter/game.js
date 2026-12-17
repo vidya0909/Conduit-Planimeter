@@ -6917,3 +6917,410 @@ function resolveSurgeWaypoint(wp) {
  */
 function isValidSurgeSpawnCell(row, col) {
     const cell = grid[row] && grid[row][col];
+    if (!cell || cell.type === CELL_TYPES.WALL || cell.type === CELL_TYPES.HAZARD) {
+        return false;
+    }
+
+    if (row === player.playerRow && col === player.playerCol) {
+        return false;
+    }
+
+    for (const existing of surges) {
+        if (existing.startRow === row && existing.startCol === col) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
+ * Creates a configured electrical surge object with validated waypoints and state.
+ * @param {object} config
+ * @returns {object|null}
+ */
+function createSurge(config) {
+    if (!config || !Array.isArray(config.waypoints) || config.waypoints.length < 2) {
+        return null;
+    }
+
+    const path = config.waypoints.map(resolveSurgeWaypoint);
+
+    // Filter out invalid wall start or find first safe waypoint along the path
+    let startIndex = 0;
+    while (
+        startIndex < path.length &&
+        !isValidSurgeSpawnCell(path[startIndex].row, path[startIndex].col)
+    ) {
+        startIndex++;
+    }
+    if (startIndex >= path.length) {
+        return null;
+    }
+
+    const startWp = path[startIndex];
+    const nextIdx = (startIndex + 1) % path.length;
+    const nextWp = path[nextIdx];
+    const dx = nextWp.x - startWp.x;
+    const dy = nextWp.y - startWp.y;
+    const dist = Math.hypot(dx, dy) || 1;
+
+    const surgeId = config.id || `surge-${nextSurgeCounter++}`;
+
+    return {
+        id: surgeId,
+        x: startWp.x,
+        y: startWp.y,
+        startX: startWp.x,
+        startY: startWp.y,
+        startRow: startWp.row,
+        startCol: startWp.col,
+        direction: { dx: dx / dist, dy: dy / dist },
+        speed: config.speed !== undefined ? config.speed : 100,
+        length: config.length !== undefined ? config.length : 46,
+        width: config.width !== undefined ? config.width : 12,
+        active: config.active !== undefined ? config.active : true,
+        animTimer: Math.random() * Math.PI * 2,
+        pattern: config.pattern || "PATROL",
+        path,
+        waypointIndex: nextIdx,
+        patrolDir: 1,
+        particles: []
+    };
+}
+
+/**
+ * Spawns a new electrical surge from a provided config (or default patrol)
+ * and registers it in the active surges array.
+ * @param {object} [config]
+ * @returns {object|null}
+ */
+function spawnSurge(config) {
+    const surgeConfig = config || {
+        pattern: "HORIZONTAL",
+        speed: 105,
+        length: 46,
+        width: 12,
+        waypoints: [{ row: 3, col: 2 }, { row: 3, col: 17 }]
+    };
+
+    const surge = createSurge(surgeConfig);
+    if (!surge) {
+        return null;
+    }
+
+    surges.push(surge);
+    return surge;
+}
+
+/**
+ * Configures and spawns all electrical surges defined for the given level.
+ * @param {number} level
+ */
+function configureSurgesForLevel(level) {
+    surges = [];
+    const preset = SURGE_LEVEL_CONFIG[level] || SURGE_LEVEL_CONFIG[5];
+    for (const cfg of preset.surges) {
+        spawnSurge(cfg);
+    }
+}
+
+/**
+ * Resets all surges and reapplies the current level's surge configuration.
+ */
+function resetSurges() {
+    nextSurgeCounter = 1;
+    configureSurgesForLevel(gameState.currentLevel);
+}
+
+/**
+ * Moves a single electrical surge smoothly along its waypoint path using deltaTime.
+ * Handles horizontal, vertical, back-and-forth patrol, and closed-loop paths.
+ * @param {object} surge
+ * @param {number} deltaTime
+ */
+function updateSurgeMovement(surge, deltaTime) {
+    if (!surge || !surge.active || surge.path.length < 2) {
+        return;
+    }
+
+    let remaining = surge.speed * deltaTime;
+    let guard = 0;
+
+    while (remaining > 0 && guard < 4) {
+        guard++;
+        const target = surge.path[surge.waypointIndex];
+        const dx = target.x - surge.x;
+        const dy = target.y - surge.y;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist <= 0.001 || remaining >= dist) {
+            surge.x = target.x;
+            surge.y = target.y;
+            remaining -= dist;
+
+            if (surge.pattern === "LOOP") {
+                surge.waypointIndex = (surge.waypointIndex + 1) % surge.path.length;
+            } else {
+                // Back-and-forth patrol across waypoints (also handles 2-point H/V)
+                let nextIndex = surge.waypointIndex + surge.patrolDir;
+                if (nextIndex >= surge.path.length) {
+                    surge.patrolDir = -1;
+                    nextIndex = surge.path.length - 2;
+                } else if (nextIndex < 0) {
+                    surge.patrolDir = 1;
+                    nextIndex = 1;
+                }
+                surge.waypointIndex = nextIndex;
+            }
+
+            const newTarget = surge.path[surge.waypointIndex];
+            const ndx = newTarget.x - surge.x;
+            const ndy = newTarget.y - surge.y;
+            const nDist = Math.hypot(ndx, ndy) || 1;
+            surge.direction.dx = ndx / nDist;
+            surge.direction.dy = ndy / nDist;
+        } else {
+            surge.direction.dx = dx / dist;
+            surge.direction.dy = dy / dist;
+            surge.x += surge.direction.dx * remaining;
+            surge.y += surge.direction.dy * remaining;
+            remaining = 0;
+        }
+    }
+}
+
+/**
+ * Updates movement, crackling animation timers, and electrical spark particles
+ * for all active surges.
+ * @param {number} deltaTime
+ */
+function updateSurges(deltaTime) {
+    for (const surge of surges) {
+        if (!surge.active) {
+            continue;
+        }
+
+        surge.animTimer += deltaTime * (gameState.currentLevel === 5 ? 15 : gameState.currentLevel === 4 ? 12 : 8.5);
+        updateSurgeMovement(surge, deltaTime);
+
+        // Emit small crackling spark particles from surge body
+        const sparkRate = gameState.currentLevel === 5 ? 34 : gameState.currentLevel === 4 ? 26 : 18;
+        if (surge.particles.length < 10 && Math.random() < deltaTime * sparkRate) {
+            const offsetAlong = (Math.random() - 0.5) * surge.length * 0.7;
+            const perpX = -surge.direction.dy;
+            const perpY = surge.direction.dx;
+            const sideOffset = (Math.random() - 0.5) * surge.width;
+
+            surge.particles.push({
+                x: surge.x + surge.direction.dx * offsetAlong + perpX * sideOffset,
+                y: surge.y + surge.direction.dy * offsetAlong + perpY * sideOffset,
+                vx: (Math.random() - 0.5) * 42,
+                vy: (Math.random() - 0.5) * 42,
+                life: 0.22 + Math.random() * 0.16,
+                maxLife: 0.38,
+                size: 1.2 + Math.random() * 1.4
+            });
+        }
+
+        for (let i = surge.particles.length - 1; i >= 0; i--) {
+            const p = surge.particles[i];
+            p.x += p.vx * deltaTime;
+            p.y += p.vy * deltaTime;
+            p.life -= deltaTime;
+            if (p.life <= 0) {
+                surge.particles.splice(i, 1);
+            }
+        }
+    }
+}
+
+/**
+ * Draws all active moving electrical surges clipped cleanly to the playable grid.
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawSurges(ctx = engine.ctx) {
+    if (surges.length === 0) {
+        return;
+    }
+
+    ctx.save();
+    // Clip surges cleanly inside the playable 20x20 grid bounds
+    ctx.beginPath();
+    ctx.rect(GRID_LAYOUT.x, GRID_LAYOUT.y, GRID_LAYOUT.size, GRID_LAYOUT.size);
+    ctx.clip();
+
+    for (const surge of surges) {
+        if (!surge.active) {
+            continue;
+        }
+        drawSurgeCore(surge, ctx);
+        drawSurgeLightning(surge, ctx);
+        drawSurgeParticles(surge, ctx);
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Draws the pulsating electric-blue core and glowing cyan outer aura of a surge.
+ * @param {object} surge
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawSurgeCore(surge, ctx = engine.ctx) {
+    const halfLen = surge.length / 2;
+    const angle = Math.atan2(surge.direction.dy, surge.direction.dx);
+    const pulse = 0.5 + 0.5 * Math.sin(surge.animTimer * 1.4);
+
+    ctx.save();
+    ctx.translate(surge.x, surge.y);
+    ctx.rotate(angle);
+
+    // Outer cyan-blue dangerous aura
+    const auraGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, halfLen * 1.15);
+    auraGrad.addColorStop(0, `rgba(59, 130, 246, ${0.55 + pulse * 0.2})`);
+    auraGrad.addColorStop(0.55, `rgba(34, 211, 238, ${0.28 + pulse * 0.12})`);
+    auraGrad.addColorStop(1, "rgba(14, 116, 214, 0)");
+
+    ctx.fillStyle = auraGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, halfLen * 1.15, surge.width * 1.35, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bright electric-blue elongated energy core
+    ctx.strokeStyle = "#3b82f6";
+    ctx.shadowColor = "rgba(56, 189, 248, 0.95)";
+    ctx.shadowBlur = 14 + pulse * 6;
+    ctx.lineCap = "round";
+    ctx.lineWidth = surge.width * 0.65;
+    ctx.beginPath();
+    ctx.moveTo(-halfLen * 0.72, 0);
+    ctx.lineTo(halfLen * 0.72, 0);
+    ctx.stroke();
+
+    // Cyan outer rim lines flanking the surge body
+    ctx.strokeStyle = `rgba(103, 232, 249, ${0.65 + pulse * 0.3})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, halfLen * 0.85, surge.width * 0.52, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.restore();
+}
+
+/**
+ * Draws flickering white lightning flashes and crackling electrical arcs along the surge.
+ * @param {object} surge
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawSurgeLightning(surge, ctx = engine.ctx) {
+    const halfLen = surge.length / 2;
+    const angle = Math.atan2(surge.direction.dy, surge.direction.dx);
+    const flicker = 0.65 + 0.35 * Math.sin(surge.animTimer * 3.1);
+
+    ctx.save();
+    ctx.translate(surge.x, surge.y);
+    ctx.rotate(angle);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // Jagged white high-voltage lightning spine
+    const segments = 6;
+    ctx.strokeStyle = `rgba(255, 255, 255, ${flicker})`;
+    ctx.shadowColor = "rgba(147, 197, 253, 0.95)";
+    ctx.shadowBlur = 10;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+
+    for (let i = 0; i <= segments; i++) {
+        const t = i / segments;
+        const lx = -halfLen * 0.85 + t * (surge.length * 0.85);
+        const jitter = (i === 0 || i === segments)
+            ? 0
+            : Math.sin(surge.animTimer * 4.5 + i * 2.7) * (surge.width * 0.42);
+        if (i === 0) {
+            ctx.moveTo(lx, jitter);
+        } else {
+            ctx.lineTo(lx, jitter);
+        }
+    }
+    ctx.stroke();
+
+    // Small crackling side electrical arcs
+    ctx.strokeStyle = `rgba(186, 245, 255, ${0.6 * flicker})`;
+    ctx.lineWidth = 1.2;
+    for (let a = 0; a < 2; a++) {
+        const sign = a === 0 ? 1 : -1;
+        const baseX = Math.cos(surge.animTimer * 2.1 + a * 3) * (halfLen * 0.4);
+        const midY = sign * (surge.width * 0.55);
+        const tipX = baseX + Math.sin(surge.animTimer * 3.7 + a) * 6;
+        const tipY = sign * (surge.width * 0.95);
+
+        ctx.beginPath();
+        ctx.moveTo(baseX, 0);
+        ctx.lineTo(baseX + 3 * sign, midY);
+        ctx.lineTo(tipX, tipY);
+        ctx.stroke();
+    }
+
+    ctx.restore();
+}
+
+/**
+ * Draws moving electrical spark particles around a surge.
+ * @param {object} surge
+ * @param {CanvasRenderingContext2D} [ctx=engine.ctx]
+ */
+function drawSurgeParticles(surge, ctx = engine.ctx) {
+    ctx.save();
+    for (const p of surge.particles) {
+        const alpha = Math.max(0, p.life / p.maxLife);
+        ctx.fillStyle = `rgba(224, 242, 254, ${alpha})`;
+        ctx.shadowColor = "rgba(59, 130, 246, 0.95)";
+        ctx.shadowBlur = 6;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    ctx.restore();
+}
+
+/**
+ * Initializes the offscreen fog-of-war canvas and applies visibility config
+ * for the starting level.
+ */
+function initializeVisibilitySystem() {
+    if (!visibilityState.fogCanvas) {
+        const fogCanvas = document.createElement("canvas");
+        fogCanvas.width = GAME_CONFIG.logicalWidth;
+        fogCanvas.height = GAME_CONFIG.logicalHeight;
+        visibilityState.fogCanvas = fogCanvas;
+        visibilityState.fogCtx = fogCanvas.getContext("2d");
+    }
+
+    setVisibilityForLevel(gameState.currentLevel);
+    visibilityState.intensity = visibilityState.darknessEnabled ? 1 : 0;
+    updateVisibleCells();
+    updateDiscoveredCells();
+}
+
+/**
+ * Configures darkness and personal visibility parameters for the given level.
+ * @param {number} level
+ */
+function setVisibilityForLevel(level) {
+    const config = VISIBILITY_LEVEL_CONFIG[level] || VISIBILITY_LEVEL_CONFIG[5];
+    visibilityState.darknessEnabled = config.darknessEnabled;
+    visibilityState.darknessAlpha = config.darknessAlpha;
+    visibilityState.personalRadius = config.personalRadius;
+    visibilityState.dimmedRevealAlpha = config.dimmedRevealAlpha;
+}
+
+/**
+ * Resets cell discovery states and reapplies current level visibility settings.
+ */
+function resetVisibility() {
+    for (let r = 0; r < grid.length; r++) {
+        for (let c = 0; c < grid[r].length; c++) {
+            grid[r][c].isDiscovered = false;
+            grid[r][c].isCurrentlyVisible = true;
