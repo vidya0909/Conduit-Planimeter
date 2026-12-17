@@ -812,3 +812,410 @@ const CONDUIT_ROUTES = [
         { x: 328, y: 356 },
         { x: 356, y: 356 }
     ],
+    // Upper right generator -> relay -> trench
+    [
+        { x: 1080, y: 142 },
+        { x: 1066, y: 142 }
+    ],
+    [
+        { x: 1008, y: 202 },
+        { x: 1008, y: 230 },
+        { x: 924, y: 230 }
+    ],
+    // Lower right generator -> relay -> trench
+    [
+        { x: 1080, y: 570 },
+        { x: 1066, y: 570 }
+    ],
+    [
+        { x: 1008, y: 510 },
+        { x: 1008, y: 482 },
+        { x: 924, y: 482 }
+    ],
+    // Right center control busbar -> trench
+    [
+        { x: 1088, y: 356 },
+        { x: 1066, y: 356 }
+    ],
+    [
+        { x: 952, y: 356 },
+        { x: 924, y: 356 }
+    ],
+    // Top and bottom vertical plasma feeders into the grid perimeter
+    [
+        { x: 512, y: 54 },
+        { x: 512, y: 94 },
+        { x: 640, y: 94 },
+        { x: 640, y: 106 }
+    ],
+    [
+        { x: 768, y: 54 },
+        { x: 768, y: 94 },
+        { x: 640, y: 94 },
+        { x: 640, y: 106 }
+    ],
+    [
+        { x: 512, y: 678 },
+        { x: 512, y: 638 },
+        { x: 640, y: 638 },
+        { x: 640, y: 626 }
+    ],
+    [
+        { x: 768, y: 678 },
+        { x: 768, y: 638 },
+        { x: 640, y: 638 },
+        { x: 640, y: 626 }
+    ]
+];
+
+// Secondary flexible power cables connecting floor bays
+const CABLE_ROUTES = [
+    [{ x: 128, y: 206 }, { x: 128, y: 268 }],
+    [{ x: 128, y: 444 }, { x: 128, y: 506 }],
+    [{ x: 1148, y: 206 }, { x: 1148, y: 268 }],
+    [{ x: 1148, y: 444 }, { x: 1148, y: 506 }],
+    [{ x: 272, y: 434 }, { x: 272, y: 462 }, { x: 356, y: 462 }],
+    [{ x: 1008, y: 434 }, { x: 1008, y: 462 }, { x: 924, y: 462 }]
+];
+
+// Glowing power junctions & spark emission points
+const SPARK_JUNCTIONS = [
+    { x: 272, y: 230 },
+    { x: 272, y: 482 },
+    { x: 356, y: 356 },
+    { x: 1008, y: 230 },
+    { x: 1008, y: 482 },
+    { x: 924, y: 356 },
+    { x: 640, y: 94 },
+    { x: 640, y: 638 }
+];
+
+// Warning & beacon light positions
+const WARNING_LIGHTS = [
+    { x: 59, y: 68, color: "249, 115, 22", radius: 4.0, phase: 0.0 },
+    { x: 1221, y: 68, color: "249, 115, 22", radius: 4.0, phase: 1.6 },
+    { x: 59, y: 664, color: "249, 115, 22", radius: 4.0, phase: 0.8 },
+    { x: 1221, y: 664, color: "249, 115, 22", radius: 4.0, phase: 2.4 },
+    { x: 331, y: 68, color: "245, 158, 11", radius: 3.2, phase: 1.1 },
+    { x: 949, y: 68, color: "245, 158, 11", radius: 3.2, phase: 2.7 },
+    { x: 356, y: 82, color: "56, 189, 248", radius: 3.5, phase: 0.4 },
+    { x: 924, y: 82, color: "56, 189, 248", radius: 3.5, phase: 2.0 },
+    { x: 356, y: 650, color: "56, 189, 248", radius: 3.5, phase: 1.2 },
+    { x: 924, y: 650, color: "56, 189, 248", radius: 3.5, phase: 2.8 }
+];
+
+/**
+ * Initializes the Canvas element, 2D context, environment particles,
+ * resize listener, and continuous requestAnimationFrame game loop.
+ */
+function initGame() {
+    const canvas = document.getElementById("gameCanvas");
+    if (!canvas) {
+        console.error("Engine Error: Canvas element with ID 'gameCanvas' was not found.");
+        return;
+    }
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+        console.error("Engine Error: Unable to acquire 2D rendering context.");
+        return;
+    }
+
+    engine.canvas = canvas;
+    engine.ctx = ctx;
+
+    loadGameProgress();
+    createGrid();
+    createPlayer();
+    initializeHealthSystem();
+    initializeSpotlight();
+    initializeVisibilitySystem();
+    initializeSurges();
+    initParticles();
+
+    window.removeEventListener("resize", resizeCanvas);
+    window.addEventListener("resize", resizeCanvas);
+    initializeInput();
+
+    if (gameState.currentLevel === 1) {
+        initializeLevel1();
+    }
+    level1State.showIntro = false;
+    gameState.gameRunning = false;
+    uiState.screen = "MAIN_MENU";
+    setMusicScene("menu");
+
+    resizeCanvas();
+
+    engine.lastTimestamp = performance.now();
+    engine.animationFrameId = window.requestAnimationFrame(gameLoop);
+}
+
+/**
+ * Initializes Level 1 (Training Chamber) and shows the Level 1 introduction screen.
+ */
+function initializeLevel1() {
+    gameState.currentLevel = 1;
+    uiState.screen = "GAME";
+    setMusicScene("level1");
+    configureLevel1();
+    level1State.showIntro = true;
+    level1State.showComplete = false;
+    level2State.showIntro = false;
+    level2State.showComplete = false;
+    level3State.showIntro = false;
+    level3State.showComplete = false;
+    level4State.showIntro = false;
+    level4State.showComplete = false;
+    level5State.showIntro = false;
+    level5State.finalVictory = false;
+    gameState.gameRunning = false;
+    player.status = "STANDBY";
+}
+
+/**
+ * Applies Level 1 beginner-friendly settings: 20x20 grid, 20% target, 3 lives,
+ * no electrical surges, no spotlight, no darkness, minimal walls, slower speed.
+ */
+function configureLevel1() {
+    inputSettings.movementAnimationSpeed = LEVEL1_CONFIG.playerSpeed;
+    player.playerSpeed = LEVEL1_CONFIG.playerSpeed;
+
+    initializeHealthSystem();
+    resetTerritoryState(true);
+    createGrid();
+    createPlayer();
+    setSpotlightForLevel(1);
+    resetSpotlight();
+    setVisibilityForLevel(1);
+    resetVisibility();
+    configureSurgesForLevel(1);
+    initializeTutorial();
+}
+
+/**
+ * Starts Level 1 gameplay from the introduction screen and activates the tutorial.
+ */
+function startLevel1() {
+    level1State.showIntro = false;
+    level1State.showComplete = false;
+    gameState.gameRunning = true;
+    gameState.gamePaused = false;
+    gameState.isGameOver = false;
+    gameState.isVictory = false;
+    player.status = "ACTIVE";
+
+    initializeTutorial();
+    showStatusNotice("TRAINING CHAMBER ACTIVE");
+}
+
+/**
+ * Restarts Level 1 cleanly (resets player, 3 lives, score for current attempt,
+ * captured territory, active traces, tutorial progress, and keeps unlocked levels).
+ */
+function restartLevel1() {
+    clearInputState();
+    engine.selectedCell = null;
+    engine.invalidCell = null;
+    engine.invalidCellTimer = 0;
+
+    gameState.currentLevel = 1;
+    configureLevel1();
+    level1State.showIntro = false;
+    level1State.showComplete = false;
+    gameState.gameRunning = true;
+    gameState.gamePaused = false;
+    gameState.isGameOver = false;
+    gameState.isVictory = false;
+    player.status = "ACTIVE";
+
+    resizeGrid();
+    showStatusNotice("LEVEL 01 RESTARTED");
+}
+
+/**
+ * Initializes the step-by-step interactive tutorial state.
+ */
+function initializeTutorial() {
+    if (!settingsState.tutorialHints) {
+        tutorialState.active = false;
+        tutorialState.completed = false;
+        tutorialState.skipped = true;
+        return;
+    }
+    tutorialState.active = true;
+    tutorialState.completed = false;
+    tutorialState.skipped = false;
+    tutorialState.currentStep = 1;
+    tutorialState.hasMoved = false;
+    tutorialState.hasStartedTrace = false;
+    tutorialState.hasTracedPath = false;
+    tutorialState.hasClosedLoop = false;
+    tutorialState.step5Timer = 0;
+    tutorialState.demoTimer = 0;
+}
+
+/**
+ * Advances the interactive tutorial to the next step (up to Step 6).
+ */
+function advanceTutorialStep() {
+    if (!tutorialState.active || tutorialState.skipped) {
+        return;
+    }
+
+    if (tutorialState.currentStep < tutorialState.totalSteps) {
+        tutorialState.currentStep++;
+        if (tutorialState.currentStep === 5) {
+            tutorialState.step5Timer = 2.8;
+        }
+    } else {
+        tutorialState.completed = true;
+        tutorialState.active = false;
+    }
+}
+
+/**
+ * Skips the interactive tutorial while keeping Level 1 playable.
+ */
+function skipTutorial() {
+    tutorialState.skipped = true;
+    tutorialState.active = false;
+    showStatusNotice("TUTORIAL SKIPPED");
+}
+
+/**
+ * Updates interactive tutorial step progression based on live player actions.
+ * @param {number} deltaTime
+ */
+function updateTutorial(deltaTime) {
+    if (!settingsState.tutorialHints || !tutorialState.active || tutorialState.skipped || gameState.currentLevel !== 1 || level1State.showIntro) {
+        return;
+    }
+
+    tutorialState.demoTimer += deltaTime;
+
+    switch (tutorialState.currentStep) {
+        case 1:
+            if (tutorialState.hasMoved) {
+                advanceTutorialStep();
+            }
+            break;
+        case 2:
+            if (traceState.isTracing || tutorialState.hasStartedTrace) {
+                tutorialState.hasStartedTrace = true;
+                advanceTutorialStep();
+            }
+            break;
+        case 3:
+            if (traceState.isTracing && traceState.path.length >= 3) {
+                tutorialState.hasTracedPath = true;
+                advanceTutorialStep();
+            } else if (territoryState.capturedCells > 0) {
+                // Player completed a full loop quickly; advance through to capture step
+                tutorialState.hasTracedPath = true;
+                tutorialState.hasClosedLoop = true;
+                tutorialState.currentStep = 5;
+                tutorialState.step5Timer = 2.8;
+            }
+            break;
+        case 4:
+            if (territoryState.capturedCells > 0 || tutorialState.hasClosedLoop) {
+                tutorialState.hasClosedLoop = true;
+                advanceTutorialStep();
+            }
+            break;
+        case 5:
+            tutorialState.step5Timer -= deltaTime;
+            if (tutorialState.step5Timer <= 0) {
+                advanceTutorialStep();
+            }
+            break;
+        case 6:
+            if (territoryState.capturedPercentage >= LEVEL1_CONFIG.targetPercentage) {
+                tutorialState.completed = true;
+                tutorialState.active = false;
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+/**
+ * Checks Level 1 (20% = 80 cells) completion condition.
+ * @returns {boolean}
+ */
+function checkLevel1Completion() {
+    if (gameState.currentLevel !== 1) {
+        return false;
+    }
+    return checkLevelCompletion();
+}
+
+/**
+ * Initializes Level 2 (Voltage Passage) and displays its introduction screen.
+ */
+function initializeLevel2() {
+    gameState.currentLevel = 2;
+    uiState.screen = "GAME";
+    setMusicScene("level2");
+    configureLevel2();
+    level1State.showIntro = false;
+    level1State.showComplete = false;
+    level2State.showIntro = true;
+    level2State.showComplete = false;
+    level3State.showIntro = false;
+    level3State.showComplete = false;
+    level4State.showIntro = false;
+    level4State.showComplete = false;
+    level5State.showIntro = false;
+    level5State.finalVictory = false;
+    gameState.gameRunning = false;
+    player.status = "STANDBY";
+}
+
+/**
+ * Configures Level 2 settings: 20x20 grid, 30% target, 3 lives,
+ * normal player speed, electrical surges enabled, spotlight & darkness disabled.
+ */
+function configureLevel2() {
+    inputSettings.movementAnimationSpeed = LEVEL2_CONFIG.playerSpeed;
+    player.playerSpeed = LEVEL2_CONFIG.playerSpeed;
+
+    tutorialState.active = false;
+    level2State.surgeAlertActive = false;
+    level2State.nearestSurgeDist = Infinity;
+
+    initializeHealthSystem();
+    resetTerritoryState(true);
+    createGrid();
+    createPlayer();
+    setSpotlightForLevel(2);
+    resetSpotlight();
+    setVisibilityForLevel(2);
+    resetVisibility();
+    spawnLevel2Surges();
+}
+
+/**
+ * Spawns Level 2 horizontal and vertical electrical surges using Phase 13 system.
+ */
+function spawnLevel2Surges() {
+    configureSurgesForLevel(2);
+}
+
+/**
+ * Starts Level 2 gameplay from the introduction screen.
+ */
+function startLevel2() {
+    level2State.showIntro = false;
+    level2State.showComplete = false;
+    gameState.gameRunning = true;
+    gameState.gamePaused = false;
+    gameState.isGameOver = false;
+    gameState.isVictory = false;
+    player.status = "ACTIVE";
+    showStatusNotice("VOLTAGE PASSAGE ACTIVE");
+}
+
+/**
